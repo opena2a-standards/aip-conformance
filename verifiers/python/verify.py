@@ -15,7 +15,21 @@ and challengeResponse.response) a fixture that writes one member name twice
 in the same JSON object fails to load on both verifiers, which counts as a
 fail (exit code 1). Inside them, before check 1, a JSON object that writes
 one member name twice, or a body member whose name AIP §5.1.1 or §5.1.2
-does not give that body, is REJECT [PARSE_ERROR] (_member_name_defect).
+does not give that body, is REJECT [PARSE_ERROR] (_member_name_defect). So,
+next and still before check 1, is a body outside the form those sections
+define (_body_form_defect): a body that is not a JSON object, a member they
+give the body that is missing or is not a JSON string, null included, and a
+challenge issuedAt or expiresAt that is not an RFC 3339 date-time, as in
+
+    REJECT[PARSE_ERROR: response is an array, not a JSON object]
+    REJECT[PARSE_ERROR: response.keyId is missing]
+    REJECT[PARSE_ERROR: challenge.nonce is null, not a JSON string]
+    REJECT[PARSE_ERROR: challenge.issuedAt is not an RFC 3339 date-time: "2026-05-27 23:58:00Z" is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm]
+
+A challengeResponse that writes no challenge or no response holds no
+transcript, and fails its fixture with
+
+    fixture error: challengeResponse.challenge: missing
 
 A fixture file holding bytes that are not UTF-8, or a string value holding
 an unpaired surrogate escape such as \\ud800, is not Unicode text and fails
@@ -76,8 +90,9 @@ encoding, as the Go verifier reads it.
 
 A timestamp is read as a date-time in the RFC 3339 form _RFC3339_DATE_TIME
 matches, the form the Go verifier reads: issuedAt and expiresAt go into the
-payload as that time in UTC, written YYYY-MM-DDThh:mm:ssZ (_emit_rfc3339),
-and a value not in that form goes in as written.
+payload as that time in UTC, written YYYY-MM-DDThh:mm:ssZ (_emit_rfc3339).
+_body_form_defect rejects a transcript whose challenge issuedAt or expiresAt
+is not in that form before the payload is built.
 """
 
 from __future__ import annotations
@@ -458,11 +473,22 @@ def _parse_rfc3339(s: str) -> _Instant:
     The fraction is cut to nanoseconds. The Go verifier's parseRFC3339
     reads the same values as the same times, with the same messages, each
     writing the value as Go's strconv.QuoteToASCII writes it."""
+    t, problem = _read_rfc3339(s)
+    if t is None:
+        raise ValueError(problem.replace("{}", _quote_ascii(s), 1))
+    return t
+
+
+def _read_rfc3339(s: str) -> Tuple[Optional[_Instant], str]:
+    """s as _parse_rfc3339 reads it, with an empty message. For a value it
+    does not read, None and the message with {} where the quoted value
+    goes, which _parse_rfc3339 and _date_time_defect write as _quote_ascii
+    does. The Go verifier's readRFC3339 returns the same messages."""
     m = _RFC3339_DATE_TIME.fullmatch(s)
     if m is None:
         if _NO_UTC_OFFSET.fullmatch(s):
-            raise ValueError(f"{_quote_ascii(s)} has no UTC offset")
-        raise ValueError(f"{_quote_ascii(s)} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm")
+            return None, "{} has no UTC offset"
+        return None, "{} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
     year, month, day, hour, minute, second = (int(g) for g in m.group(1, 2, 3, 4, 5, 6))
     sign, offset_hour, offset_minute = m.group(8), int(m.group(9) or 0), int(m.group(10) or 0)
     for field, value, low, high in (
@@ -475,12 +501,35 @@ def _parse_rfc3339(s: str) -> _Instant:
         ("UTC offset minute", offset_minute, 0, 59),
     ):
         if not low <= value <= high:
-            raise ValueError(f"the {field} of {_quote_ascii(s)} is out of range")
+            return None, f"the {field} of {{}} is out of range"
     # Year 0 has the calendar of year 400.
     days = date(year or 400, month, day).toordinal() - (_DAYS_IN_400_YEARS if year == 0 else 0) - _UNIX_EPOCH_ORDINAL
     offset = (offset_hour * 60 + offset_minute) * 60 * (-1 if sign == "-" else 1)
     nanos = int((m.group(7) or "").ljust(9, "0")[:9])
-    return _Instant(days * 86400 + hour * 3600 + minute * 60 + second - offset, nanos)
+    return _Instant(days * 86400 + hour * 3600 + minute * 60 + second - offset, nanos), ""
+
+
+# The first second of year 0000 and of year 10000 in UTC, as _Instant
+# seconds: the instants a date-time in the form AIP §5.1.4 gives the
+# challenge body's issuedAt and expiresAt names fall from the first up to,
+# not including, the second.
+_YEAR_0000 = (date(400, 1, 1).toordinal() - _DAYS_IN_400_YEARS - _UNIX_EPOCH_ORDINAL) * 86400
+_YEAR_10000 = (date.max.toordinal() + 1 - _UNIX_EPOCH_ORDINAL) * 86400
+
+
+def _date_time_defect(s: str) -> str:
+    """What keeps s from being a date-time in the form AIP §5.1.4 gives the
+    challenge body's issuedAt and expiresAt, or the empty string when s is
+    in that form: the form _parse_rfc3339 reads, naming an instant that
+    falls in a year from 0000 to 9999 in UTC, the years the §5.1.3
+    normalized form can write. The value is written as _quote_ascii writes
+    it, as the Go verifier's dateTimeDefect writes it."""
+    t, problem = _read_rfc3339(s)
+    if t is not None:
+        if _YEAR_0000 <= t.seconds < _YEAR_10000:
+            return ""
+        problem = "{} names an instant outside the years 0000 to 9999 in UTC"
+    return problem.replace("{}", _quote_ascii(s), 1)
 
 
 def _emit_rfc3339(t: _Instant) -> str:
@@ -676,14 +725,22 @@ def load_fixture(path: Path) -> dict:
 # The two §5.1 bodies in the order the member-name rule reads them, each with
 # the name a reason gives it, which is also its member name in
 # challengeResponse, and the member names its section gives it: AIP §5.1.1
-# for the challenge body and §5.1.2 for the response body. The Go verifier's
-# protocolMessageBodies holds the same bodies in the same order, with the
-# same names.
+# for the challenge body and §5.1.2 for the response body, in the order the
+# section writes them, in which _body_form_defect reads them. The Go
+# verifier's protocolMessageBodies holds the same bodies in the same order,
+# with the same names in the same order.
 _PROTOCOL_MESSAGE_BODIES = (
-    ("challenge", frozenset(("challenge", "agentDid", "nonce", "issuedAt", "expiresAt", "issuerDid"))),
-    ("response", frozenset(("agentDid", "challenge", "nonce", "issuedAt", "expiresAt",
-                            "signature", "publicKey", "keyId", "signedAt", "algorithm"))),
+    ("challenge", ("challenge", "agentDid", "nonce", "issuedAt", "expiresAt", "issuerDid")),
+    ("response", ("agentDid", "challenge", "nonce", "issuedAt", "expiresAt",
+                  "signature", "publicKey", "keyId", "signedAt", "algorithm")),
 )
+
+# The challenge body members that _body_form_defect reads as a date-time, in
+# the order it reads them. The response's issuedAt, expiresAt and signedAt
+# are not tested for the form: check 1 compares the first two with the
+# challenge body's, and no check reads signedAt. The Go verifier's
+# challengeDateTimes holds the same names.
+_CHALLENGE_DATE_TIMES = ("issuedAt", "expiresAt")
 
 
 def _object_pairs(obj: dict) -> List[Tuple[str, Any]]:
@@ -757,6 +814,43 @@ def _member_name_result(body: str, defect: str, name: str) -> Result:
         f"{body} contains {defect} member {_quote_ascii(name)} "
         "(member names are compared exactly, after JSON escapes are resolved)",
     )
+
+
+def _body_form_defect(cr: Any) -> Optional[Result]:
+    """The AIP §5.1.4 rule on the form of the two §5.1 bodies in
+    challengeResponse cr, which runs after the rule on their member names
+    (_member_name_defect) and before check 1. Three tests, in this order.
+    The object test: the challenge body, then the response body, is a JSON
+    object. The member test: each member that §5.1.1 gives the challenge
+    body, then each that §5.1.2 gives the response body, read in the order
+    the section writes them (_PROTOCOL_MESSAGE_BODIES), is written and holds
+    a JSON string; null is not a string. The date-time test: the challenge
+    body's issuedAt, then its expiresAt, read after JSON escapes are
+    resolved, is an RFC 3339 date-time (_date_time_defect). The first defect
+    decides: the REJECT [PARSE_ERROR] result naming the body or the member,
+    or None when there is none. A body that cr does not write is not tested;
+    _check_fixture fails a fixture that writes none before it calls this.
+    The Go verifier's bodyFormDefect returns the same result."""
+    if not isinstance(cr, dict):
+        return None
+    bodies = [(name, members, cr[name]) for name, members in _PROTOCOL_MESSAGE_BODIES if name in cr]
+    for name, _, body in bodies:
+        if not isinstance(body, dict):
+            return Result("REJECT", "PARSE_ERROR", f"{name} is {_json_type(body)}, not a JSON object")
+    for name, members, body in bodies:
+        for member in members:
+            if member not in body:
+                return Result("REJECT", "PARSE_ERROR", f"{name}.{member} is missing")
+            if not isinstance(body[member], str):
+                return Result("REJECT", "PARSE_ERROR",
+                              f"{name}.{member} is {_json_type(body[member])}, not a JSON string")
+    name = _PROTOCOL_MESSAGE_BODIES[0][0]
+    if name in cr:
+        for member in _CHALLENGE_DATE_TIMES:
+            defect = _date_time_defect(cr[name][member])
+            if defect:
+                return Result("REJECT", "PARSE_ERROR", f"{name}.{member} is not an RFC 3339 date-time: {defect}")
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -936,13 +1030,19 @@ def _check_fixture(path: Path, f: dict) -> bool:
         print(f"SKIP  {path}\n       fixtureType={_quote_ascii(_string_member(f, 'fixtureType'))} (this verifier handles challengeResponse and trustScoreComposition)")
         return True
 
-    if not f.get("challengeResponse"):
+    cr = f.get("challengeResponse")
+    if not cr and not isinstance(cr, dict):
         print(f"FAIL  {path}\n       challengeResponse payload missing")
         return False
+    if isinstance(cr, dict):
+        for name, _ in _PROTOCOL_MESSAGE_BODIES:
+            _member(cr, "challengeResponse", name)
 
-    r = _member_name_defect(f["challengeResponse"])
+    r = _member_name_defect(cr)
     if r is None:
-        r = verify_challenge_response(f["challengeResponse"], _member(f, "", "verifierState"))
+        r = _body_form_defect(cr)
+    if r is None:
+        r = verify_challenge_response(cr, _member(f, "", "verifierState"))
     expected = f["expected"]["verifyResult"]
     observed_detail = r.verdict
     if r.verdict == "REJECT":

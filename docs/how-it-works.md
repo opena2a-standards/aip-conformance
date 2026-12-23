@@ -27,9 +27,11 @@ Both reference verifiers read `issuedAt` and `expiresAt` as RFC 3339
 date-times of the form `YYYY-MM-DDThh:mm:ss`, an optional `.fraction`,
 then `Z`, `+hh:mm` or `-hh:mm`, with `T` and `Z` in upper case and each
 field in range. Such a value enters the payload as the same time in UTC,
-written `YYYY-MM-DDThh:mm:ssZ` without its fraction (an offset can move
-year 0 to year -1, written `-0001`, and year 9999 to year 10000, written
-`10000`); any other value enters as written. They read
+written `YYYY-MM-DDThh:mm:ssZ` without its fraction. A challenge `issuedAt`
+or `expiresAt` not of that form, or one whose offset moves it to the year
+before `0000` or after `9999` in UTC, never reaches the payload: both
+verifiers reject the transcript before check 1 (`PARSE_ERROR`,
+[below](#challenge-and-response-members-aip-spec-511-and-512)). They read
 `verifierState.clockRfc3339` the same way: a `clockRfc3339` that is missing
 or is not a string fails the fixture before any check runs
 ([catalogue](checks.md#load-error-fixtures)), and when the expiry check
@@ -68,6 +70,19 @@ either body writes one member name twice, or in which either body has a
 member whose name is not one of these (`PARSE_ERROR`). Names are compared
 code point for code point after JSON escapes are resolved
 ([the rule and its fixtures](checks.md#51-challenge-response-fixtures)).
+
+Next, and still before check 1, both verifiers reject a transcript with a
+body outside the form these sections define, with the same category
+(`PARSE_ERROR`), the one AIP-SPEC §5.1.4 gives it: a body that is not a
+JSON object; one of the members above that is missing from its body or is
+not a JSON string, `null` included; and a challenge `issuedAt` or
+`expiresAt` that is not an RFC 3339 date-time. The date-time form is
+`YYYY-MM-DDThh:mm:ss`, an optional fraction of a second, and `Z` or an
+offset `+hh:mm` or `-hh:mm`, with `T` and `Z` in upper case, each field in
+range (no second `60`), naming an instant in a year from `0000` to `9999`
+in UTC. The response's `issuedAt`, `expiresAt` and `signedAt` are not
+tested for it: check 1 compares the first two with the challenge body's,
+and no check reads `signedAt`.
 
 ### Replay detection in a stateless verifier
 

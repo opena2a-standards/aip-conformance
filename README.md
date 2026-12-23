@@ -24,12 +24,12 @@ first output line repeats it with the module path, then one block per
 fixture follows and a summary:
 
 ```text
-fixtures: 17 embedded in github.com/opena2a-standards/aip-conformance v0.3.0
+fixtures: 24 embedded in github.com/opena2a-standards/aip-conformance v0.3.0
 PASS  fixtures/challenge-response-echoed-agent-differs.json
        expected: REJECT [SIGNATURE_INVALID]
        observed: REJECT[SIGNATURE_INVALID: response.agentDid "did:opena2a:agent:agent_conformance_test_002" does not match challenge.agentDid "did:opena2a:agent:agent_conformance_test_001"]
 ...
-summary: 17 pass, 0 fail (17 fixtures)
+summary: 24 pass, 0 fail (24 fixtures)
 ```
 
 Name the version: `@latest` does not reach the root module through the
@@ -108,6 +108,13 @@ per vector. Fixture bytes are pinned in
 | `challenge-response-case-variant-member` | REJECT (PARSE_ERROR) | a response member named `publicKey` with U+212A KELVIN SIGN in place of the `K` |
 | `challenge-response-undefined-member-non-ascii` | REJECT (PARSE_ERROR) | a response member named `issuedAt` with U+0131 LATIN SMALL LETTER DOTLESS I in place of the `i` |
 | `challenge-response-undefined-member-ascii` | REJECT (PARSE_ERROR) | a response member named `issued_at` |
+| `challenge-response-challenge-not-an-object` | REJECT (PARSE_ERROR) | a challenge body that is a JSON array of its six values |
+| `challenge-response-response-not-an-object` | REJECT (PARSE_ERROR) | a response body that is a JSON string holding the body's JSON text |
+| `challenge-response-missing-member` | REJECT (PARSE_ERROR) | a response body with no `keyId` |
+| `challenge-response-null-member` | REJECT (PARSE_ERROR) | a response body whose `signedAt` is `null` |
+| `challenge-response-non-string-member` | REJECT (PARSE_ERROR) | a challenge body whose `expiresAt` is a JSON number |
+| `challenge-response-issued-at-not-date-time` | REJECT (PARSE_ERROR) | a challenge `issuedAt` with a space in place of its `T` |
+| `challenge-response-expires-at-not-date-time` | REJECT (PARSE_ERROR) | a challenge `expiresAt` with no UTC offset |
 | `trust-score-unscored-zero-event-agent` | `UNSCORED` | included weight below the §6.1 threshold of 0.50 |
 | `trust-score-measured-six-factors-capped` | `MEASURED` | the neutral-imputed ceiling binds |
 | `trust-score-measured-at-included-weight-0.50` | `MEASURED` | included weight at the threshold; the threshold is strict |
@@ -128,7 +135,7 @@ This is the section that future reviewers, second-implementation authors,
 and A2A coordination-map readers should read before forming judgments.
 
 - **Canonical form:** the agent signs 5 pipe-delimited fields, not the full JSON; `publicKey`, `keyId`, `signedAt` and `algorithm` are unsigned. The response's echo of each signed field must equal the challenge body's, and the checks read the challenge body.
-- **Wire format:** AIP-SPEC §5.1.1 and §5.1.2 give the challenge and response bodies their members; a body that writes a member name twice, or has a member those sections do not give it, is rejected before the checks (`PARSE_ERROR`).
+- **Wire format:** AIP-SPEC §5.1.1 and §5.1.2 give the challenge and response bodies their members; a body that writes a member name twice, or has a member those sections do not give it, is rejected before the checks (`PARSE_ERROR`). So is a body that is not a JSON object, a member those sections give it that is missing or is not a JSON string, `null` included, and a challenge `issuedAt` or `expiresAt` that is not an RFC 3339 date-time.
 - **Replay:** the verifier is stateless; the replay fixture declares prior nonces in `verifierState.seenNonces`.
 - **Test keys:** `issuer-primary` is the same keypair as in atx-conformance and atp-conformance; all seeds are TEST-ONLY.
 - **DID resolution:** not exercised; DIDs are opaque strings per AIP-SPEC §3.2.

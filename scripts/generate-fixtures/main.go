@@ -21,6 +21,13 @@
 //   - challenge-response-case-variant-member         AIP §5.1.4 each member name is one §5.1.1 or §5.1.2 gives the body (REJECT PARSE_ERROR)
 //   - challenge-response-undefined-member-non-ascii  AIP §5.1.4 each member name is one §5.1.1 or §5.1.2 gives the body (REJECT PARSE_ERROR)
 //   - challenge-response-undefined-member-ascii      AIP §5.1.4 each member name is one §5.1.1 or §5.1.2 gives the body (REJECT PARSE_ERROR)
+//   - challenge-response-challenge-not-an-object     AIP §5.1.4 each body is a JSON object (REJECT PARSE_ERROR)
+//   - challenge-response-response-not-an-object      AIP §5.1.4 each body is a JSON object (REJECT PARSE_ERROR)
+//   - challenge-response-missing-member              AIP §5.1.4 each member §5.1.1 or §5.1.2 gives a body is present and a JSON string (REJECT PARSE_ERROR)
+//   - challenge-response-null-member                 AIP §5.1.4 each member §5.1.1 or §5.1.2 gives a body is present and a JSON string (REJECT PARSE_ERROR)
+//   - challenge-response-non-string-member           AIP §5.1.4 each member §5.1.1 or §5.1.2 gives a body is present and a JSON string (REJECT PARSE_ERROR)
+//   - challenge-response-issued-at-not-date-time     AIP §5.1.4 the challenge body's issuedAt and expiresAt are RFC 3339 date-times (REJECT PARSE_ERROR)
+//   - challenge-response-expires-at-not-date-time    AIP §5.1.4 the challenge body's issuedAt and expiresAt are RFC 3339 date-times (REJECT PARSE_ERROR)
 //   - load-errors/*                            fixtures both reference verifiers refuse to load
 //
 // Canonical signing form (AIP §5.1, this suite's pinning):
@@ -519,9 +526,10 @@ func bindingFor(agentDID string, kv KeyVector) AgentBinding {
 
 // object is a JSON object written member by member, in order, a name
 // written twice included, with each value as json.Marshal writes it. The
-// load-error and member-name fixtures need it: a struct cannot write a
-// member twice, hold a member it has no field for, or hold a value of the
-// wrong JSON type for its field.
+// load-error, member-name and body-form fixtures need it: a struct cannot
+// write a member twice, hold a member it has no field for, leave out a
+// member it has a field for, or hold a value of the wrong JSON type for its
+// field.
 type object []member
 
 type member struct {
@@ -630,6 +638,58 @@ func (o object) after(name string, ms ...member) object {
 		}
 	}
 	panic(fmt.Sprintf("no member %q", name))
+}
+
+// with is o with the member named name holding value.
+func (o object) with(name string, value any) object {
+	for i, m := range o {
+		if m.name == name {
+			out := append(object{}, o...)
+			out[i].value = value
+			return out
+		}
+	}
+	panic(fmt.Sprintf("no member %q", name))
+}
+
+// without is o with the member named name left out.
+func (o object) without(name string) object {
+	for i, m := range o {
+		if m.name == name {
+			return append(append(object{}, o[:i]...), o[i+1:]...)
+		}
+	}
+	panic(fmt.Sprintf("no member %q", name))
+}
+
+// values is the values of o's members, in order, as a JSON array writes
+// them.
+func (o object) values() []any {
+	out := make([]any, len(o))
+	for i, m := range o {
+		out[i] = m.value
+	}
+	return out
+}
+
+// bodyFormFixture is a challenge-response fixture whose two §5.1 bodies are
+// given as written, for a fixture of the rule on their form, which a struct
+// cannot break: a body that is not a JSON object, a member that is missing
+// or is not a JSON string, or a challenge issuedAt or expiresAt that is not
+// an RFC 3339 date-time. Both reference verifiers reject it before check 1:
+// REJECT [PARSE_ERROR], the reason containing reasonContains.
+func bodyFormFixture(name, description, section string, keypairRefs []KeypairRef, verifierState VerifierState, reasonContains string, challenge, response any) object {
+	return object{
+		{"$schema", "https://aip.opena2a.org/schemas/fixture-v1.json"},
+		{"name", "aip-v0.3/" + name},
+		{"description", description},
+		{"fixtureType", "challengeResponse"},
+		{"spec", specRefs(section)},
+		{"keypairRefs", keypairRefs},
+		{"verifierState", verifierState},
+		{"expected", ExpectedOutcome{VerifyResult: "REJECT", RejectCategory: "PARSE_ERROR", ReasonContains: reasonContains}},
+		{"challengeResponse", object{{"challenge", challenge}, {"response", response}}},
+	}
 }
 
 // memberNameFixture is a challenge-response fixture whose two §5.1 bodies
@@ -1191,6 +1251,72 @@ func main() {
 		}},
 	}
 
+	// Body-form fixtures: the valid transcript with one edit that takes a body
+	// outside the form §5.1.1 and §5.1.2 define, which both reference
+	// verifiers reject before check 1.
+	const (
+		objectSection   = "§5.1 Challenge-Response Protocol — step 5: each body is a JSON object"
+		memberSection   = "§5.1 Challenge-Response Protocol — step 5: each member that §5.1.1 or §5.1.2 gives a body is present and is a JSON string"
+		dateTimeSection = "§5.1 Challenge-Response Protocol — step 5: the challenge body's issuedAt and expiresAt are RFC 3339 date-times"
+	)
+	validResponseText, err := json.Marshal(validResponse)
+	must(err)
+	bodyForms := []struct {
+		writePath string
+		build     func() object
+	}{
+		{"fixtures/challenge-response-challenge-not-an-object.json", func() object {
+			return bodyFormFixture("challenge-response-challenge-not-an-object",
+				"The challenge-response-valid transcript with one edit: the challenge body is a JSON array holding the values of its six members in the order §5.1.1 writes them, not a JSON object. A body that is not a JSON object is rejected before the checks, although a decoder that reads an array by position could fill every member. Verifier MUST REJECT with PARSE_ERROR.", objectSection,
+				validKeys, validState, "challenge is an array",
+				bodyMembers(validBody).values(),
+				bodyMembers(validResponse))
+		}},
+		{"fixtures/challenge-response-response-not-an-object.json", func() object {
+			return bodyFormFixture("challenge-response-response-not-an-object",
+				"The challenge-response-valid transcript with one edit: the response body is a JSON string holding the JSON text of the valid response body, not a JSON object. A body that is not a JSON object is rejected before the checks, although a decoder that parses the string again could read every member. Verifier MUST REJECT with PARSE_ERROR.", objectSection,
+				validKeys, validState, "response is a string",
+				bodyMembers(validBody),
+				string(validResponseText))
+		}},
+		{"fixtures/challenge-response-missing-member.json", func() object {
+			return bodyFormFixture("challenge-response-missing-member",
+				"The challenge-response-valid transcript with one edit: the response body writes no keyId. A member that §5.1.1 or §5.1.2 gives a body and the body does not write is rejected before the checks, although no check reads keyId: the signature verifies under the agent's bound key, the challenge has not expired, the nonce is unseen and the issuer is trusted. Verifier MUST REJECT with PARSE_ERROR.", memberSection,
+				validKeys, validState, "response.keyId is missing",
+				bodyMembers(validBody),
+				bodyMembers(validResponse).without("keyId"))
+		}},
+		{"fixtures/challenge-response-null-member.json", func() object {
+			return bodyFormFixture("challenge-response-null-member",
+				"The challenge-response-valid transcript with one edit: the response body's signedAt is null. A value of null is not a JSON string, and a member that §5.1.1 or §5.1.2 gives a body whose value is not a JSON string is rejected before the checks, although no check reads signedAt and a decoder could read null as a member left out or as an empty string. Verifier MUST REJECT with PARSE_ERROR.", memberSection,
+				validKeys, validState, "response.signedAt is null",
+				bodyMembers(validBody),
+				bodyMembers(validResponse).with("signedAt", nil))
+		}},
+		{"fixtures/challenge-response-non-string-member.json", func() object {
+			// 1779926580 is validExpiresAt in seconds since 1970-01-01T00:00:00Z.
+			return bodyFormFixture("challenge-response-non-string-member",
+				"The challenge-response-valid transcript with one edit: the challenge body's expiresAt is the JSON number 1779926580, the valid expiresAt in seconds since 1970-01-01T00:00:00Z, not a JSON string. A member that §5.1.1 or §5.1.2 gives a body whose value is not a JSON string is rejected before the checks, although the number names the instant the valid expiresAt names. Verifier MUST REJECT with PARSE_ERROR.", memberSection,
+				validKeys, validState, "challenge.expiresAt is a number",
+				bodyMembers(validBody).with("expiresAt", 1779926580),
+				bodyMembers(validResponse))
+		}},
+		{"fixtures/challenge-response-issued-at-not-date-time.json", func() object {
+			return bodyFormFixture("challenge-response-issued-at-not-date-time",
+				"The challenge-response-valid transcript with one edit: the challenge body's issuedAt is 2026-05-27 23:58:00Z, the valid issuedAt with a space in place of its T. That value is not an RFC 3339 date-time, and a challenge issuedAt that is not one is rejected before the checks, where the echo comparison of check 1 would otherwise refuse the transcript as SIGNATURE_INVALID. Verifier MUST REJECT with PARSE_ERROR.", dateTimeSection,
+				validKeys, validState, "challenge.issuedAt is not an RFC 3339 date-time",
+				bodyMembers(validBody).with("issuedAt", strings.Replace(validIssuedAt, "T", " ", 1)),
+				bodyMembers(validResponse))
+		}},
+		{"fixtures/challenge-response-expires-at-not-date-time.json", func() object {
+			return bodyFormFixture("challenge-response-expires-at-not-date-time",
+				"The challenge-response-valid transcript with one edit: the challenge body's expiresAt is 2026-05-28T00:03:00, the valid expiresAt without its Z. A date and time with no UTC offset is not an RFC 3339 date-time, and a challenge expiresAt that is not one is rejected before the checks, where the echo comparison of check 1 would otherwise refuse the transcript as SIGNATURE_INVALID. Verifier MUST REJECT with PARSE_ERROR.", dateTimeSection,
+				validKeys, validState, "challenge.expiresAt is not an RFC 3339 date-time",
+				bodyMembers(validBody).with("expiresAt", strings.TrimSuffix(validExpiresAt, "Z")),
+				bodyMembers(validResponse))
+		}},
+	}
+
 	manifest := make(map[string]string)
 	for _, fs := range fixtures {
 		f := fs.build()
@@ -1201,6 +1327,9 @@ func main() {
 	}
 	for _, mn := range memberNames {
 		writeFixture(mn.writePath, mn.build(), manifest)
+	}
+	for _, bf := range bodyForms {
+		writeFixture(bf.writePath, bf.build(), manifest)
 	}
 	writeManifest("MANIFEST.sha256", manifest)
 }
