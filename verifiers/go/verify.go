@@ -900,10 +900,13 @@ func runComposition(w io.Writer, path string, f Fixture) bool {
 	}
 	observedDetail += fmt.Sprintf(" includedWeight=%.4f]", r.includedWeight)
 
+	// scoreStatus is the verdict in lower case, and only an unscored agent has
+	// an unscoredReason: an expected block that says otherwise fails.
 	ok := r.verdict == f.Expected.VerifyResult &&
+		exp.ScoreStatus == strings.ToLower(r.verdict) &&
 		round4(r.includedWeight) == round4(exp.IncludedWeight)
 	if ok && r.verdict == "MEASURED" {
-		ok = exp.Score != nil && round4(r.score) == round4(*exp.Score)
+		ok = exp.Score != nil && round4(r.score) == round4(*exp.Score) && exp.UnscoredReason == ""
 	}
 	if ok && r.verdict == "UNSCORED" {
 		ok = exp.Score == nil && (exp.UnscoredReason == "" || exp.UnscoredReason == r.unscoredReason)

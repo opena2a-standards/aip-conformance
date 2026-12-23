@@ -790,7 +790,9 @@ def run_composition(path: Path, f: dict) -> bool:
     r = compose_trust_score(payload)
     expected_verdict = f["expected"]["verifyResult"]
 
-    expected_detail = f"{expected_verdict} [scoreStatus={exp['scoreStatus']}"
+    expected_status = _string_member(exp, "scoreStatus")
+
+    expected_detail = f"{expected_verdict} [scoreStatus={expected_status}"
     expected_detail += " score=null" if exp.get("score") is None else f" score={exp['score']:.4f}"
     expected_detail += f" includedWeight={exp['includedWeight']:.4f}"
     if exp.get("unscoredReason"):
@@ -802,9 +804,12 @@ def run_composition(path: Path, f: dict) -> bool:
     else:
         observed_detail = f"MEASURED[score={r.score:.4f} includedWeight={r.included_weight:.4f}]"
 
-    ok = r.verdict == expected_verdict and _round4(r.included_weight) == _round4(exp["includedWeight"])
+    # scoreStatus is the verdict in lower case, and only an unscored agent has
+    # an unscoredReason: an expected block that says otherwise fails.
+    ok = (r.verdict == expected_verdict and expected_status == r.verdict.lower()
+          and _round4(r.included_weight) == _round4(exp["includedWeight"]))
     if ok and r.verdict == "MEASURED":
-        ok = exp.get("score") is not None and _round4(r.score) == _round4(exp["score"])
+        ok = exp.get("score") is not None and _round4(r.score) == _round4(exp["score"]) and not exp.get("unscoredReason")
     if ok and r.verdict == "UNSCORED":
         ok = exp.get("score") is None and (not exp.get("unscoredReason") or exp["unscoredReason"] == r.unscored_reason)
     gate = "PASS" if ok else "FAIL"
