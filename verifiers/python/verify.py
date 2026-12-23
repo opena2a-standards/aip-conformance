@@ -76,10 +76,12 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass
 from datetime import date
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterator, List, NamedTuple, Optional, Set, Tuple
 
@@ -732,21 +734,57 @@ def collect_fixture_paths(args: List[str]) -> List[Path]:
 # AIP §6.1 trust-score composition (MUST match the Go verifier)
 # ---------------------------------------------------------------------------
 
-def _round4(v: float) -> float:
-    return round(v * 10000) / 10000
+# The arithmetic of this section is the same in both verifiers and is exact:
+#
+#   - A factor's weight is a whole number of points of 100. A score, a
+#     confidence and an expected value are read as _decimal_value reads them.
+#   - Sums, products, the division by the included weight and the comparison
+#     with the threshold are done on exact fractions, with no intermediate
+#     rounding and no binary floating point.
+#   - The composite is rounded once, by _round4, to four decimals, a tie going
+#     away from zero: exactly 0.49985 is 0.4999.
+#
+# So equal factor values give equal scores whatever the language, the
+# processor or the order of the factors.
+
+def _decimal_value(v: object) -> Fraction:
+    """The decimal number a fixture writes as a JSON number, exactly: the
+    shortest decimal that reads back as the float the number decoded to,
+    which is the number as written when it has 15 significant digits or
+    fewer. 0.49985 is 9997/20000, not the binary fraction nearest it. The Go
+    verifier's decimalValue reads the same value. A value that is not a
+    finite number raises ValueError."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not math.isfinite(v)):
+        raise ValueError(f"{v!r} is not a finite JSON number")
+    return Fraction(repr(v))
+
+
+def _round4(v: Fraction) -> int:
+    """The one rounding of this section: v in ten-thousandths, to the
+    nearest whole one, a tie going away from zero (4998.5 is 4999, -4998.5
+    is -4999). Not round(), which sends a tie to the even neighbour. The Go
+    verifier's round4 returns the same integer."""
+    n = math.floor(abs(v) * 10000 + Fraction(1, 2))
+    return -n if v < 0 else n
+
+
+def _fixed4(n: int) -> str:
+    """n ten-thousandths written with four decimals: 4999 is 0.4999."""
+    whole, part = divmod(abs(n), 10000)
+    return f"{'-' if n < 0 else ''}{whole}.{part:04d}"
 
 
 @dataclass
 class Composition:
     verdict: str               # "MEASURED" or "UNSCORED"
-    score: float = 0.0
-    included_weight: float = 0.0
+    score: Optional[int] = None  # in ten-thousandths, as _round4 returns it; None when UNSCORED
+    included_weight: int = 0     # in ten-thousandths
     unscored_reason: str = ""
 
 
-# AIP §6.1 included-weight threshold: below it the agent is unscored. The section
-# is the one home of this number.
-UNSCORED_THRESHOLD = 0.50
+# AIP §6.1 included-weight threshold, 0.50: below it the agent is unscored. The
+# section is the one home of this number.
+UNSCORED_THRESHOLD = Fraction(50, 100)
 
 
 def compose_trust_score(payload: dict) -> Composition:
@@ -756,24 +794,25 @@ def compose_trust_score(payload: dict) -> Composition:
     composite (every excluded factor scored 0.5). When the included weight is below
     the threshold the agent is unscored: no composite is published (score null),
     the reason is insufficient_data."""
-    weighted_sum = 0.0
-    included_weight = 0.0
-    excluded_weight = 0.0
+    weighted_sum = Fraction(0)
+    included_weight = Fraction(0)
+    excluded_weight = Fraction(0)
     for f in payload["factors"]:
-        w = f["weight"] / 100
-        if f.get("confidence", 0) <= 0 or f.get("score") is None:
+        w = _decimal_value(f["weight"]) / 100
+        confidence = _decimal_value(f.get("confidence", 0))
+        if confidence <= 0 or f.get("score") is None:
             excluded_weight += w
             continue
         included_weight += w
-        weighted_sum += w * f["score"] * f["confidence"]
-    if _round4(included_weight) < UNSCORED_THRESHOLD:
+        weighted_sum += w * _decimal_value(f["score"]) * confidence
+    if included_weight < UNSCORED_THRESHOLD:
         return Composition(
             verdict="UNSCORED",
             included_weight=_round4(included_weight),
             unscored_reason="insufficient_data",
         )
-    renormalised = weighted_sum / included_weight if included_weight > 0 else 0.0
-    imputed = weighted_sum + excluded_weight * 0.5
+    renormalised = weighted_sum / included_weight
+    imputed = weighted_sum + excluded_weight / 2
     return Composition(
         verdict="MEASURED",
         score=_round4(min(renormalised, imputed)),
@@ -792,26 +831,31 @@ def run_composition(path: Path, f: dict) -> bool:
 
     expected_status = _string_member(exp, "scoreStatus")
 
+    # The expected values are written at four decimals; _round4 leaves such a
+    # value as it is.
+    expected_score = None if exp.get("score") is None else _round4(_decimal_value(exp["score"]))
+    expected_weight = _round4(_decimal_value(exp["includedWeight"]))
+
     expected_detail = f"{expected_verdict} [scoreStatus={expected_status}"
-    expected_detail += " score=null" if exp.get("score") is None else f" score={exp['score']:.4f}"
-    expected_detail += f" includedWeight={exp['includedWeight']:.4f}"
+    expected_detail += " score=null" if expected_score is None else f" score={_fixed4(expected_score)}"
+    expected_detail += f" includedWeight={_fixed4(expected_weight)}"
     if exp.get("unscoredReason"):
         expected_detail += f" unscoredReason={exp['unscoredReason']}"
     expected_detail += "]"
 
     if r.verdict == "UNSCORED":
-        observed_detail = f"UNSCORED[score=null unscoredReason={r.unscored_reason} includedWeight={r.included_weight:.4f}]"
+        observed_detail = f"UNSCORED[score=null unscoredReason={r.unscored_reason} includedWeight={_fixed4(r.included_weight)}]"
     else:
-        observed_detail = f"MEASURED[score={r.score:.4f} includedWeight={r.included_weight:.4f}]"
+        observed_detail = f"MEASURED[score={_fixed4(r.score)} includedWeight={_fixed4(r.included_weight)}]"
 
     # scoreStatus is the verdict in lower case, and only an unscored agent has
     # an unscoredReason: an expected block that says otherwise fails.
     ok = (r.verdict == expected_verdict and expected_status == r.verdict.lower()
-          and _round4(r.included_weight) == _round4(exp["includedWeight"]))
+          and r.included_weight == expected_weight)
     if ok and r.verdict == "MEASURED":
-        ok = exp.get("score") is not None and _round4(r.score) == _round4(exp["score"]) and not exp.get("unscoredReason")
+        ok = expected_score is not None and r.score == expected_score and not exp.get("unscoredReason")
     if ok and r.verdict == "UNSCORED":
-        ok = exp.get("score") is None and (not exp.get("unscoredReason") or exp["unscoredReason"] == r.unscored_reason)
+        ok = expected_score is None and (not exp.get("unscoredReason") or exp["unscoredReason"] == r.unscored_reason)
     gate = "PASS" if ok else "FAIL"
     print(f"{gate}  {path}\n       expected: {expected_detail}\n       observed: {observed_detail}")
     return ok

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -2275,5 +2276,111 @@ func TestLoadErrorFixturesFailToLoad(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{dir}, &stdout, &stderr); code != 1 || stdout.String() != want.String() || stderr.Len() != 0 {
 		t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s\nwant exit 1, stdout:\n%s", code, &stdout, &stderr, want.String())
+	}
+}
+
+// TestScoreRoundingTable: a composite on a rounding tie is rounded once, to
+// four decimals, the tie going away from zero, in exact decimal arithmetic,
+// so both verifiers publish the same score for the same factor values. The
+// table of pinned scores is ../testdata/trust-score-rounding.json, which
+// ../python/test_verify.py reads too. Each case is run as a fixture twice: with its pinned
+// expectation, which passes with the pinned observed text, and with
+// rejectedScore as the expected score, which fails with the same observed
+// text. Before the rule was written down, the Go verifier rounded a binary
+// floating-point composite half away from zero and the Python verifier
+// half to even, and the two disagreed on the 0.49985 and 0.66765 cases.
+func TestScoreRoundingTable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "trust-score-rounding.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Cases []struct {
+			Name                  string          `json:"name"`
+			Expected              json.RawMessage `json:"expected"`
+			Observed              string          `json:"observed"`
+			RejectedScore         json.RawMessage `json:"rejectedScore"`
+			TrustScoreComposition json.RawMessage `json:"trustScoreComposition"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Cases) == 0 {
+		t.Fatal("the table holds no case")
+	}
+	fixture := func(expected, payload json.RawMessage) string {
+		return `{"name": "score-rounding", "fixtureType": "trustScoreComposition", "expected": ` +
+			string(expected) + `, "trustScoreComposition": ` + string(payload) + "}\n"
+	}
+	for _, c := range table.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			observed := "\n       observed: " + c.Observed + "\n\nsummary: "
+			path, code, out := runText(t, fixture(c.Expected, c.TrustScoreComposition))
+			if code != 0 || !strings.HasPrefix(out, "PASS  "+path+"\n") || !strings.HasSuffix(out, observed+"1 pass, 0 fail (1 fixtures)\n") {
+				t.Errorf("with the pinned expectation: exit %d, stdout:\n%s\nwant exit 0 and a PASS block observing %s", code, out, c.Observed)
+			}
+
+			var expected map[string]json.RawMessage
+			if err := json.Unmarshal(c.Expected, &expected); err != nil {
+				t.Fatal(err)
+			}
+			var composition map[string]json.RawMessage
+			if err := json.Unmarshal(expected["composition"], &composition); err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Equal(composition["score"], c.RejectedScore) || len(c.RejectedScore) == 0 {
+				t.Fatalf("rejectedScore %s is missing or is the pinned score", c.RejectedScore)
+			}
+			composition["score"] = c.RejectedScore
+			if expected["composition"], err = json.Marshal(composition); err != nil {
+				t.Fatal(err)
+			}
+			rejected, err := json.Marshal(expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, code, out = runText(t, fixture(rejected, c.TrustScoreComposition))
+			if code != 1 || !strings.HasPrefix(out, "FAIL  "+path+"\n") || !strings.HasSuffix(out, observed+"0 pass, 1 fail (1 fixtures)\n") {
+				t.Errorf("with expected score %s: exit %d, stdout:\n%s\nwant exit 1 and a FAIL block observing %s", c.RejectedScore, code, out, c.Observed)
+			}
+		})
+	}
+}
+
+// TestRound4: round4 gives a value in ten-thousandths to the nearest whole
+// one, a tie going away from zero, and fixed4 writes that with four
+// decimals. ../python/test_verify.py pins the same values.
+func TestRound4(t *testing.T) {
+	for _, c := range []struct {
+		value string // a decimal, read exactly
+		want  string
+	}{
+		{"0.49985", "0.4999"},
+		{"0.49975", "0.4998"},
+		{"0.499849999999999999999", "0.4998"},
+		{"0.49995", "0.5000"},
+		{"0.99995", "1.0000"},
+		{"0.00005", "0.0001"},
+		{"0.00004", "0.0000"},
+		{"0", "0.0000"},
+		{"-0.00004", "0.0000"},
+		{"-0.49985", "-0.4999"},
+		{"12.34565", "12.3457"},
+		{"1/3", "0.3333"},
+		{"2/3", "0.6667"},
+	} {
+		v, ok := new(big.Rat).SetString(c.value)
+		if !ok {
+			t.Fatalf("%s is not a number", c.value)
+		}
+		if got := fixed4(round4(v)); got != c.want {
+			t.Errorf("fixed4(round4(%s)) = %s, want %s", c.value, got, c.want)
+		}
+	}
+	// A JSON number is read as the decimal it writes, not as the binary
+	// fraction nearest it, which for 0.30005 lies below the tie.
+	if got := fixed4(round4(decimalValue(0.30005))); got != "0.3001" {
+		t.Errorf("fixed4(round4(decimalValue(0.30005))) = %s, want 0.3001", got)
 	}
 }

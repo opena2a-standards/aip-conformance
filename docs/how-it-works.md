@@ -106,8 +106,9 @@ runs the gates below on pull requests and on pushes to `main`; the
    `MANIFEST.sha256` must reproduce exactly (byte-pin).
 3. The cross-implementation parity gate
    ([`scripts/parity/parity.py`](../scripts/parity/parity.py)) asserts the Go
-   and Python verifiers agree per fixture on gate status, verdict, and
-   reject category, and publishes `parity-report.json` as a CI artifact.
+   and Python verifiers agree per fixture on gate status, verdict, reject
+   category and, for a §6.1 composition, the score and included weight
+   they print, and publishes `parity-report.json` as a CI artifact.
 4. `conformance.json` and the rows about this repository in
    `docs/ecosystem.md` must match the fixture set
    ([`scripts/conformance_profile.py --check`](../scripts/conformance_profile.py)):
@@ -173,6 +174,7 @@ vectors/                         test keypair vectors (TEST-ONLY)
 schemas/                         vendored AIP-SPEC JSON schemas (drift-gated)
 verifiers/go/                    Go reference verifier (Ed25519 stdlib), the published entry point
 verifiers/python/                Python reference verifier (Ed25519 cryptography)
+verifiers/testdata/              pinned §6.1 score-rounding table both verifiers' unit tests read
 scripts/generate-fixtures/       deterministic fixture generator (Go)
 scripts/parity/                  Go/Python verifier parity gate
 scripts/conformance_profile.py   writes conformance.json; --check gates drift
