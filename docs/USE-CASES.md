@@ -36,7 +36,7 @@ collapse onto existing fixture suites and one is genuinely novel:
 | W3C Verifiable Credential `AgentTrustCredential` | §6.4 | **Overlaps ATX v1.0.** ATX is the agent-specific VC that ATP §4.6 carves out. §6.4 conformance is covered by cross-linking `atx-conformance`. |
 | Signed `/authorize` response | §5 | **Collapses onto ATP trust proof.** Same canonical signing form, same Ed25519/hybrid path. Covered by `atp-conformance/fixtures/trust-proof-*`. |
 | Trust score certificate over the 9-factor breakdown | §6 | **Collapses onto ATX `trustScore` field.** The 9-factor computation is already cited in `atx-conformance/README.md` and the value is already in every ATX credential. |
-| Signed capability grant artifact | §4 | **Partially novel.** Underspecified canonical form in v1.0.0-draft; would need spec work before fixtures can pin a wire format. |
+| Signed capability grant artifact | §4 | **Partially novel.** Underspecified canonical form in v1.2.0-draft; would need spec work before fixtures can pin a wire format. |
 | Challenge-response transcript | §5.1 | **Novel — shipped at v0.2.** Challenge + response are deterministic given a fixed clock + fixed nonce + fixed keypair. Not covered by ATX or ATP. This suite is the AIP-native conformance surface. |
 
 ## Resolution (Decision 3, 2026-05-27)

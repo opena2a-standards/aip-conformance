@@ -20,13 +20,17 @@ modes exit 1 when one of those rows holds a standalone number followed, in
 the same clause, by `fixtures` or `verifiers` (`8 fixtures`, `25 conformance
 fixtures`, `2 verifiers`; PINNED_COUNT_RE has the exact form).
 
-Three places cite the AIP spec version by hand: README.md, the `AIP spec`
-row of the table in docs/versioning.md, and the Spec cell of this
-repository's row in the sibling-repositories table. Both modes compare each
-with `spec.version`, the version this script writes to conformance.json, and
-exit 1 when one names another version, when README.md holds no citation,
-when docs/versioning.md has no `AIP spec` row, or when that Spec cell cites
-no version (AIP_VERSION_RE has a citation's exact form).
+Seven files cite the AIP spec version by hand: README.md, COSIGNERS.md,
+docs/USE-CASES.md, verifiers/python/verify.py, scripts/generate-fixtures/main.go
+(a comment and the `aipVersion` constant), the `AIP spec` row of the table in
+docs/versioning.md, and the Spec cell of this repository's row in the
+sibling-repositories table of docs/ecosystem.md. Both modes compare each with
+`spec.version`, the version this script writes to conformance.json, and exit 1
+when one names another version, when one of the first five files holds no
+citation, when main.go sets no `aipVersion`, when docs/versioning.md has no
+`AIP spec` row, or when that Spec cell cites no version (AIP_VERSION_RE has a
+citation's exact form; COSIGNERS.md and docs/USE-CASES.md also cite the version
+as BARE_VERSION_RE reads it).
 
 The spec text is not part of this repository, and neither mode reads it
 unless `--spec-src DIR` names a checkout of the AIP spec repository. With
@@ -57,6 +61,10 @@ OUT = REPO_ROOT / "conformance.json"
 ECOSYSTEM = REPO_ROOT / "docs" / "ecosystem.md"
 VERSIONING = REPO_ROOT / "docs" / "versioning.md"
 README = REPO_ROOT / "README.md"
+COSIGNERS = REPO_ROOT / "COSIGNERS.md"
+USE_CASES = REPO_ROOT / "docs" / "USE-CASES.md"
+PYTHON_VERIFIER = REPO_ROOT / "verifiers" / "python" / "verify.py"
+GENERATOR = REPO_ROOT / "scripts" / "generate-fixtures" / "main.go"
 
 # Status cell of a verifier row in docs/ecosystem.md: `<pass> / <total> PASS`.
 STATUS_RE = re.compile(r"^(\d+) / (\d+) PASS$")
@@ -84,10 +92,21 @@ LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # open with `.`, `-` or `+` (`1.0.0-draft`, `1.2`, `1.0.0-rc.1`), so
 # punctuation that ends the sentence or the link is not read into it.
 VERSION = r"\d+(?:[.+-][0-9A-Za-z]+)*"
-# An AIP spec version citation in README.md or in a Spec cell: `AIP vX.Y.Z`,
+# An AIP spec version citation in a file or in a Spec cell: `AIP vX.Y.Z`,
 # also written `(AIP) vX.Y.Z`, `AIP-SPEC vX.Y.Z`, `AIP spec vX.Y.Z` or
 # `AIP specification vX.Y.Z`, with any whitespace before `spec` and the `v`.
 AIP_VERSION_RE = re.compile(rf"\bAIP(?:\)|-SPEC|\s+spec(?:ification)?)?\s+v({VERSION})")
+# The citation COSIGNERS.md and docs/USE-CASES.md write without naming AIP:
+# `at vX.Y.Z` or `in vX.Y.Z`. It has three numbers, which tells it from this
+# suite's own versions (`At v0.1`, `live as of v0.2`), and a version that
+# follows another name (`cosign v2.4.1`) is not one.
+BARE_VERSION_RE = re.compile(
+    r"\b(?:at|in)\s+v(\d+\.\d+\.\d+(?:[.+-][0-9A-Za-z]+)*)", re.IGNORECASE
+)
+# The constant scripts/generate-fixtures/main.go holds the version in.
+GENERATOR_VERSION_RE = re.compile(
+    r'^[ \t]*(?:const[ \t]+)?aipVersion[ \t]*=[ \t]*"([^"\n]*)"', re.MULTILINE
+)
 # The Component cell of the AIP spec row in the docs/versioning.md table.
 VERSIONING_COMPONENT = "AIP spec"
 # The file of a checkout of the AIP spec repository that holds the spec text,
@@ -362,14 +381,75 @@ def table_rows(doc: Path) -> list[tuple[int, list[str]]]:
     return rows
 
 
+def citation_drift(name: str, doc: Path, patterns: tuple[re.Pattern[str], ...]) -> list[str]:
+    """Compare each AIP version citation in `doc` with SUITE["spec"]["version"].
+
+    A citation is a match of any of `patterns`, whose first group is the
+    version. Returns one message per citation that names another version, in
+    file order, or one message when `doc` is missing or holds no citation.
+    `name` is the path the messages give for `doc`.
+    """
+    pinned = SUITE["spec"]["version"]
+    pins = f"conformance.json pins spec.version {pinned}"
+    text = doc.read_text(encoding="utf-8") if doc.exists() else ""
+    # Keyed by the version's offset, so text two patterns match counts once.
+    cited = {
+        match.start(1): match.group(1)
+        for pattern in patterns
+        for match in pattern.finditer(text)
+    }
+    if not cited:
+        return [
+            f"{name}: no 'AIP vX.Y.Z' citation; {pins}, "
+            f"so the file must cite 'AIP v{pinned}'"
+        ]
+    return [
+        f"{name}:{line_number(text, start)}: cites AIP v{version}; {pins}, "
+        f"so the citation must read 'v{pinned}'"
+        for start, version in sorted(cited.items())
+        if version != pinned
+    ]
+
+
+def line_number(text: str, offset: int) -> int:
+    """Return the 1-based number of the line of `text` that holds `offset`."""
+    return text.count("\n", 0, offset) + 1
+
+
+def generator_constant_drift() -> list[str]:
+    """Compare `aipVersion` in the fixture generator with SUITE["spec"]["version"].
+
+    Returns one message per assignment of another value, or one message when
+    the file is missing or assigns none.
+    """
+    pinned = SUITE["spec"]["version"]
+    pins = f"conformance.json pins spec.version {pinned}"
+    name = "scripts/generate-fixtures/main.go"
+    text = GENERATOR.read_text(encoding="utf-8") if GENERATOR.exists() else ""
+    constants = list(GENERATOR_VERSION_RE.finditer(text))
+    if not constants:
+        return [f"{name}: no aipVersion constant; {pins}, so it must set aipVersion to that"]
+    return [
+        f"{name}:{line_number(text, match.start(1))}: aipVersion is {match.group(1)!r}; "
+        f"{pins}, so it must be '{pinned}'"
+        for match in constants
+        if match.group(1) != pinned
+    ]
+
+
 def spec_version_drift() -> list[str]:
-    """Compare the AIP spec version the docs cite with the one conformance.json pins.
+    """Compare the AIP spec version the tree cites with the one conformance.json pins.
 
     SUITE["spec"]["version"] is written to conformance.json as `spec.version`.
-    Three places cite that version by hand:
+    Seven files cite that version by hand:
 
-    - README.md: each citation AIP_VERSION_RE matches must name it, and the
-      file must hold at least one.
+    - README.md, verifiers/python/verify.py and
+      scripts/generate-fixtures/main.go: each citation AIP_VERSION_RE matches
+      must name it, and each file must hold at least one.
+    - COSIGNERS.md and docs/USE-CASES.md: the same, with the citations
+      BARE_VERSION_RE matches (`at vX.Y.Z`, `in vX.Y.Z`) read too.
+    - scripts/generate-fixtures/main.go: the `aipVersion` constant must also
+      be set, to that version.
     - docs/versioning.md: each table row whose Component cell reads
       `AIP spec` must have a Version cell that reads `v<version>` and nothing
       else, and the file must hold at least one such row.
@@ -378,10 +458,10 @@ def spec_version_drift() -> list[str]:
       citation and each must name it. When the file or the row is missing,
       sibling_row_drift reports that and this function adds nothing.
 
-    Returns one message per citation or Version cell that names another
-    version, and one per place that cites none. A pinned version that is
-    not of the form VERSION could be named by no citation, so it is reported
-    alone and nothing is compared.
+    Returns one message per citation, Version cell or constant that names
+    another version, and one per place that cites none. A pinned version
+    that is not of the form VERSION could be named by no citation, so it is
+    reported alone and nothing is compared.
     """
     pinned = SUITE["spec"]["version"]
     if not re.fullmatch(VERSION, pinned):
@@ -391,22 +471,16 @@ def spec_version_drift() -> list[str]:
             "each open with '.', '-' or '+', as in '1.0.0-draft'"
         ]
     pins = f"conformance.json pins spec.version {pinned}"
-    problems = []
-
-    text = README.read_text(encoding="utf-8") if README.exists() else ""
-    citations = list(AIP_VERSION_RE.finditer(text))
-    if not citations:
-        problems.append(
-            f"README.md: no 'AIP vX.Y.Z' citation; {pins}, "
-            f"so the README must cite 'AIP v{pinned}'"
-        )
-    for match in citations:
-        if match.group(1) != pinned:
-            lineno = text.count("\n", 0, match.start(1)) + 1
-            problems.append(
-                f"README.md:{lineno}: cites AIP v{match.group(1)}; {pins}, "
-                f"so the citation must read 'v{pinned}'"
-            )
+    named = (AIP_VERSION_RE,)
+    named_or_bare = (AIP_VERSION_RE, BARE_VERSION_RE)
+    problems = (
+        citation_drift("README.md", README, named)
+        + citation_drift("COSIGNERS.md", COSIGNERS, named_or_bare)
+        + citation_drift("docs/USE-CASES.md", USE_CASES, named_or_bare)
+        + citation_drift("verifiers/python/verify.py", PYTHON_VERIFIER, named)
+        + citation_drift("scripts/generate-fixtures/main.go", GENERATOR, named)
+        + generator_constant_drift()
+    )
 
     if not VERSIONING.exists():
         problems.append("docs/versioning.md missing")
@@ -547,9 +621,10 @@ def main() -> int:
         "the other sibling rows pin no '<n> fixtures' or '<n> verifiers' count"
     )
     print(
-        "README.md, the docs/versioning.md AIP spec row and the docs/ecosystem.md "
-        f"sibling row cite AIP v{SUITE['spec']['version']}, the spec.version "
-        "conformance.json pins"
+        "README.md, COSIGNERS.md, docs/USE-CASES.md, verifiers/python/verify.py, "
+        "scripts/generate-fixtures/main.go, the docs/versioning.md AIP spec row and the "
+        f"docs/ecosystem.md sibling row cite AIP v{SUITE['spec']['version']}, the "
+        "spec.version conformance.json pins"
     )
     if args.spec_src is not None:
         print(
