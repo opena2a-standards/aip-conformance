@@ -54,7 +54,7 @@ writes a missing or null fixtureType as the empty string, as the Go
 verifier's encoding/json reads it into a string, so both verifiers print
 
     SKIP  <path>
-           fixtureType= (this verifier handles challengeResponse and trustScoreComposition)
+           fixtureType="" (this verifier handles challengeResponse and trustScoreComposition)
 
 Canonical signing form (5 fields, pipe-delimited) -- MUST mirror
 scripts/generate-fixtures/main.go canonicalChallengeResponsePayload
@@ -289,7 +289,7 @@ def verify_challenge_response(cr: dict, vs: Any) -> Result:
         return Result(
             "REJECT", "UNTRUSTED_KEY",
             f"response.publicKey does not match bound key for agentDid {_quote_ascii(agent_did)} "
-            f"(got {bound_pub_hex[:16]}..., bound is {bound_key[:16]}...)",
+            f"(got {_quote_ascii(bound_pub_hex[:16])}..., bound is {_quote_ascii(bound_key[:16])}...)",
         )
 
     # (3) Challenge not expired
@@ -616,7 +616,7 @@ def load_fixture(path: Path) -> dict:
     f = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_JSONObject.from_pairs)
     repeated = _repeated_member("", f, _PROTOCOL_MESSAGES)
     if repeated is not None:
-        raise ValueError(f"{repeated}: duplicate member name")
+        raise ValueError(f"{_quote_ascii(repeated)}: duplicate member name")
     if not isinstance(f, dict):
         raise ValueError(f"the top-level value is {_json_type(f)}, not an object")
     return f
@@ -755,7 +755,7 @@ def _decimal_value(v: object) -> Fraction:
     verifier's decimalValue reads the same value. A value that is not a
     finite number raises ValueError."""
     if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not math.isfinite(v)):
-        raise ValueError(f"{v!r} is not a finite JSON number")
+        raise ValueError(f"{_quote_ascii(v)} is not a finite JSON number")
     return Fraction(repr(v))
 
 
@@ -886,7 +886,7 @@ def _check_fixture(path: Path, f: dict) -> bool:
     if f.get("fixtureType") == "trustScoreComposition":
         return run_composition(path, f)
     if f.get("fixtureType") != "challengeResponse":
-        print(f"SKIP  {path}\n       fixtureType={_string_member(f, 'fixtureType')} (this verifier handles challengeResponse and trustScoreComposition)")
+        print(f"SKIP  {path}\n       fixtureType={_quote_ascii(_string_member(f, 'fixtureType'))} (this verifier handles challengeResponse and trustScoreComposition)")
         return True
 
     if not f.get("challengeResponse"):
@@ -914,9 +914,9 @@ def _check_fixture(path: Path, f: dict) -> bool:
         if want_cat and r.reject_category != want_cat:
             print(f"FAIL  {path}\n       expected: REJECT [{want_cat}]\n       observed: REJECT [{r.reject_category}: {r.reason}]")
             return False
-        want_reason = (f["expected"].get("reasonContains") or "").lower()
-        if want_reason and want_reason not in r.reason.lower():
-            print(f"FAIL  {path}\n       expected reason to contain: {want_reason!r}\n       observed reason: {r.reason}")
+        want_reason = f["expected"].get("reasonContains") or ""
+        if want_reason and want_reason.lower() not in r.reason.lower():
+            print(f"FAIL  {path}\n       expected reason to contain: {_quote_ascii(want_reason)}\n       observed reason: {r.reason}")
             return False
 
     print(f"PASS  {path}\n       expected: {expected}{expected_reject_suffix}\n       observed: {observed_detail}")

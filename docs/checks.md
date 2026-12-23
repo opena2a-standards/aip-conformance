@@ -73,8 +73,8 @@ print the same line for each, and a run over the directory exits 1:
 
 | Fixture | Line both verifiers print |
 |---|---|
-| `challenge-response-repeated-challenge.json` | `parse error: challengeResponse.challenge: duplicate member name` |
-| `challenge-response-repeated-response.json` | `parse error: challengeResponse.response: duplicate member name` |
+| `challenge-response-repeated-challenge.json` | `parse error: "challengeResponse.challenge": duplicate member name` |
+| `challenge-response-repeated-response.json` | `parse error: "challengeResponse.response": duplicate member name` |
 | `verifier-state-agent-bindings-not-an-array.json` | `fixture error: verifierState.agentBindings: an object, not an array` |
 | `verifier-state-seen-nonces-not-an-array.json` | `fixture error: verifierState.seenNonces: a number, not an array` |
 | `verifier-state-trusted-issuers-not-an-array.json` | `fixture error: verifierState.trustedIssuers: a string, not an array` |
