@@ -608,10 +608,9 @@ func TestVerifierStateArrayOfAnotherTypeIsAFixtureError(t *testing.T) {
 // TestUnreadableClockFailsItsFixtureAndTheRunGoesOn: a verifierState whose
 // clockRfc3339 is missing, null, or a string the verifier does not read as
 // a date-time is a fixture error naming the member, the line the Python
-// verifier prints for the same file apart from the quotes around the value
-// (%q here, repr there). The cases are built from the valid fixture, and
-// each runs before a copy of it, whose PASS block follows unchanged. A
-// missing or null clockRfc3339 fails the fixture before any check runs,
+// verifier prints for the same file. The cases are built from the valid
+// fixture, and each runs before a copy of it, whose PASS block follows
+// unchanged. A missing or null clockRfc3339 fails the fixture before any check runs,
 // under a signature that does not verify too; the checks read the string
 // only after the signature verifies, so a string the verifier does not read
 // keeps the verdict under a signature that does not verify.
@@ -727,9 +726,9 @@ const timestampForm = "{} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] foll
 
 // unreadTimestamps are timestamps neither verifier reads, which each puts in
 // the signed payload as written, and the message each gives, with {}
-// standing for the value as the verifier quotes it (%q here, repr in
-// Python). time.Parse with the time.RFC3339 layout reads the one-digit
-// hour, the comma before the fraction and the offsets +24:00 and +23:60.
+// standing for the value as strconv.QuoteToASCII writes it.
+// time.Parse with the time.RFC3339 layout reads the one-digit hour, the
+// comma before the fraction and the offsets +24:00 and +23:60.
 // ../python/test_verify.py holds the same table as UNREAD_TIMESTAMPS.
 var unreadTimestamps = []struct{ value, problem string }{
 	{"2026-05-28T00:03Z", timestampForm},
@@ -862,8 +861,8 @@ func TestEachTimestampIsReadAsInPython(t *testing.T) {
 // and unreadTimestamps, as a challenge issuedAt or expiresAt that the
 // response echoes as written, under the shipped signature or under one made
 // over the payload the verifier builds, gets the verdict, category and
-// reason that ../python/verify.py gives the same file, apart from the quotes
-// around a value in a reason. The cases are built from the valid fixture.
+// reason that ../python/verify.py gives the same file. The cases are built
+// from the valid fixture.
 func TestEachTimestampGetsThePythonVerdict(t *testing.T) {
 	const shipped = "2026-05-28T00:03:00Z"
 	badSignature := "Ed25519 signature did not verify against the canonical 5-field payload"
@@ -877,7 +876,7 @@ func TestEachTimestampGetsThePythonVerdict(t *testing.T) {
 		cases = append(cases, timestampCase{tc.value, tc.utc, tc.afterClock, ""})
 	}
 	for _, tc := range unreadTimestamps {
-		cases = append(cases, timestampCase{tc.value, tc.value, false, strings.Replace(tc.problem, "{}", strconv.Quote(tc.value), 1)})
+		cases = append(cases, timestampCase{tc.value, tc.value, false, strings.Replace(tc.problem, "{}", strconv.QuoteToASCII(tc.value), 1)})
 	}
 	for _, tc := range cases {
 		withMember := func(member string, sign bool) map[string]any {
@@ -909,6 +908,35 @@ func TestEachTimestampGetsThePythonVerdict(t *testing.T) {
 				assertVerdict(t, withMember("expiresAt", true), "REJECT", "CHALLENGE_EXPIRED",
 					"verifier clock 2026-05-28T00:00:00Z is not before challenge.expiresAt "+tc.signed)
 			}
+		})
+	}
+}
+
+// TestUnreadableExpiresAtReasonQuotesTheValue: the CHALLENGE_EXPIRED reason
+// for a signed expiresAt the verifier does not read shows the value as
+// strconv.QuoteToASCII writes it, whatever quotes, control characters or
+// characters outside ASCII it holds. ../python/test_verify.py holds the same
+// cases and expects the same lines.
+func TestUnreadableExpiresAtReasonQuotesTheValue(t *testing.T) {
+	const form = " is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
+	for _, tc := range []struct{ value, problem string }{
+		{"tomorrow", `"tomorrow"` + form},
+		{"it's \"soon\" \\", `"it's \"soon\" \\"` + form},
+		{"2026-05-28T00:03:00Z\n", `"2026-05-28T00:03:00Z\n"` + form},
+		{"nul\x00esc\x1bdel\x7f", `"nul\x00esc\x1bdel\x7f"` + form},
+		{"nel\u0085rtl\u202e", `"nel\u0085rtl\u202e"` + form},
+		{"demain à midi", `"demain \u00e0 midi"` + form},
+		{"２０２６-05-28T00:03:00Z", `"\uff12\uff10\uff12\uff16-05-28T00:03:00Z"` + form},
+		{"astral\U0001d400", `"astral\U0001d400"` + form},
+		{"2026-05-28", `"2026-05-28" has no UTC offset`},
+		{"2026-05-28T24:00:00Z", `the hour of "2026-05-28T24:00:00Z" is out of range`},
+	} {
+		t.Run(strconv.QuoteToASCII(tc.value), func(t *testing.T) {
+			doc := validDoc(t)
+			object(doc, "challengeResponse", "challenge")["expiresAt"] = tc.value
+			object(doc, "challengeResponse", "response")["expiresAt"] = tc.value
+			signChallenge(t, doc, nil)
+			assertVerdict(t, doc, "REJECT", "CHALLENGE_EXPIRED", "challenge.expiresAt is not RFC 3339: "+tc.problem)
 		})
 	}
 }

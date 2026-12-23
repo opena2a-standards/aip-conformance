@@ -34,8 +34,8 @@ var readTimestamps = []struct{ value, utc string }{
 const timestampForm = "{} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
 
 // unreadTimestamps are timestamps neither reference verifier reads, and the
-// message each gives, with {} standing for the value as the verifier quotes
-// it (%q in Go, repr in Python).
+// message each gives, with {} standing for the value as
+// strconv.QuoteToASCII writes it.
 // verifiers/go/verify_test.go holds the same table as unreadTimestamps,
 // which TestTimestampTablesAreTheGoVerifierTables checks.
 // time.Parse with the time.RFC3339 layout reads the one-digit hour, the
@@ -101,7 +101,7 @@ func TestTimestampsTheVerifiersDoNotReadAreRefused(t *testing.T) {
 	const shipped = "2026-05-28T00:03:00Z"
 	for _, tc := range unreadTimestamps {
 		want := "challenge issuedAt and expiresAt must be date-times the reference verifiers read: " +
-			strings.Replace(tc.problem, "{}", strconv.Quote(tc.value), 1)
+			strings.Replace(tc.problem, "{}", strconv.QuoteToASCII(tc.value), 1)
 		if got, refusal := payload(tc.value, shipped); refusal != want {
 			t.Errorf("payload with issuedAt %q = %q (panic: %v), want panic %q", tc.value, got, refusal, want)
 		}
