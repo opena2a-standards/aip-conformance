@@ -23,7 +23,7 @@ That version is the one `AIP-SPEC.md` declares on its `**Version:**` line
 at main, the text that `spec.ref` in `conformance.json` and every fixture's
 spec reference link to. The three §6.1 fixtures expect the unscored or the
 measured state, which the spec's changelog lists under 1.2.0-draft; the
-five `PARSE_ERROR` and two `UNTRUSTED_ISSUER` fixtures expect §5.1.4 reject
+twelve `PARSE_ERROR` and two `UNTRUSTED_ISSUER` fixtures expect §5.1.4 reject
 categories that the changelog lists under Unreleased, after 1.2.0-draft.
 The schema gate ([gate 5](how-it-works.md#continuous-verification)) checks
 out an earlier spec commit, whose `AIP-SPEC.md` declares 1.0.1-draft; the

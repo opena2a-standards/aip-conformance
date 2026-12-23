@@ -22,7 +22,21 @@
 // counts as a fail (exit code 1). Inside them, before check 1, a JSON object
 // that writes one member name twice, or a body member whose name AIP §5.1.1
 // or §5.1.2 does not give that body, is REJECT [PARSE_ERROR]
-// (memberNameDefect).
+// (memberNameDefect). So, next and still before check 1, is a body outside
+// the form those sections define (bodyFormDefect): a body that is not a JSON
+// object, a member they give the body that is missing or is not a JSON
+// string, null included, and a challenge issuedAt or expiresAt that is not
+// an RFC 3339 date-time, as in
+//
+//	REJECT[PARSE_ERROR: response is an array, not a JSON object]
+//	REJECT[PARSE_ERROR: response.keyId is missing]
+//	REJECT[PARSE_ERROR: challenge.nonce is null, not a JSON string]
+//	REJECT[PARSE_ERROR: challenge.issuedAt is not an RFC 3339 date-time: "2026-05-27 23:58:00Z" is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm]
+//
+// A challengeResponse that writes no challenge or no response holds no
+// transcript, and fails its fixture with
+//
+//	fixture error: challengeResponse.challenge: missing
 //
 // A fixture file holding bytes that are not UTF-8, or a string value holding
 // an unpaired surrogate escape such as \ud800, is not Unicode text and fails
@@ -73,7 +87,8 @@
 // A timestamp is read as a date-time in the RFC 3339 form rfc3339DateTime
 // matches, the form the Python verifier reads: issuedAt and expiresAt go
 // into the payload as that time in UTC, written YYYY-MM-DDThh:mm:ssZ
-// (normalizeRFC3339), and a value not in that form goes in as written.
+// (normalizeRFC3339). bodyFormDefect rejects a transcript whose challenge
+// issuedAt or expiresAt is not in that form before the payload is built.
 package main
 
 import (
@@ -292,8 +307,10 @@ func surrogateEscape(b []byte) rune {
 // encoding/json would decode both copies into one struct, keeping a member
 // the later copy omits, where the Python verifier reads the later copy
 // alone. Each member, inside the two bodies too, is read under its exact
-// name (exactMembers). A file that is not JSON fails with the error json.Unmarshal
-// reports for it. A challengeResponse fixture whose verifierState is missing
+// name (exactMembers). A §5.1 body that is not a JSON object, or that holds a
+// member that is not a JSON string, loads (decodableBodies): it is a
+// verdict, which bodyFormDefect gives before check 1. A file that is not JSON
+// fails with the error json.Unmarshal reports for it. A challengeResponse fixture whose verifierState is missing
 // or is not an object is a *memberError, and so is a fixture of another
 // fixtureType whose verifierState is neither an object nor null, and a
 // verifierState member or entry that checkVerifierState refuses: an
@@ -328,6 +345,7 @@ func parseFixture(b []byte) (Fixture, error) {
 			f.nameDefect = &defect
 			b = withoutMembers(b, protocolMessages)
 		}
+		b = decodableBodies(b)
 	}
 	err := json.Unmarshal(b, &f)
 	return f, err
@@ -755,6 +773,50 @@ func encodeObject(members []objectMember) json.RawMessage {
 	return append(out, '}')
 }
 
+// decodableBodies returns the fixture text raw with each §5.1 body written
+// so that the decode into ChallengeBody or ResponseBody does not fail on it:
+// a body that is not a JSON object as {}, and a body without each member
+// that is not a JSON string. runFixture gives such a transcript its verdict
+// from the fixture text as written (bodyFormDefect), so no check reads the
+// bodies decoded from this text. A raw that is not an object, or that holds
+// no challengeResponse object, is returned as written.
+func decodableBodies(raw json.RawMessage) json.RawMessage {
+	return withMember(raw, "challengeResponse", func(cr json.RawMessage) json.RawMessage {
+		if jsonType(cr) != "an object" {
+			return cr
+		}
+		for _, body := range protocolMessageBodies {
+			cr = withMember(cr, body.name, func(value json.RawMessage) json.RawMessage {
+				members, _ := objectMembers(value)
+				var kept []objectMember
+				for _, m := range members {
+					if jsonType(m.value) == "a string" {
+						kept = append(kept, m)
+					}
+				}
+				return encodeObject(kept)
+			})
+		}
+		return cr
+	})
+}
+
+// withMember returns the JSON object raw with the value of each member named
+// name replaced by edit of that value, or raw as written when it is not a
+// JSON object.
+func withMember(raw json.RawMessage, name string, edit func(json.RawMessage) json.RawMessage) json.RawMessage {
+	members, ok := objectMembers(raw)
+	if !ok {
+		return raw
+	}
+	for i := range members {
+		if members[i].name == name {
+			members[i].value = edit(members[i].value)
+		}
+	}
+	return encodeObject(members)
+}
+
 // arrayElements returns the elements of raw when it is a JSON array.
 func arrayElements(raw json.RawMessage) ([]json.RawMessage, bool) {
 	var elems []json.RawMessage
@@ -774,23 +836,36 @@ func arrayElements(raw json.RawMessage) ([]json.RawMessage, bool) {
 // challenge body and §5.1.2 for the response body, the JSON names of
 // ChallengeBody's and ResponseBody's fields. The Python verifier's
 // _PROTOCOL_MESSAGE_BODIES holds the same bodies in the same order, with the
-// same names.
+// same names. order holds the member names in the order the section writes
+// them, the order of the struct's fields, in which bodyFormDefect reads
+// them.
 var protocolMessageBodies = []struct {
 	name    string
 	path    []string
 	members map[string]bool
+	order   []string
 }{
-	{"challenge", protocolMessages[0], fieldNames(reflect.TypeOf(ChallengeBody{}))},
-	{"response", protocolMessages[1], fieldNames(reflect.TypeOf(ResponseBody{}))},
+	{"challenge", protocolMessages[0], fieldNames(reflect.TypeOf(ChallengeBody{})), orderedFieldNames(reflect.TypeOf(ChallengeBody{}))},
+	{"response", protocolMessages[1], fieldNames(reflect.TypeOf(ResponseBody{})), orderedFieldNames(reflect.TypeOf(ResponseBody{}))},
 }
 
 // fieldNames is the set of member names encoding/json decodes into the
 // fields of the struct type t.
 func fieldNames(t reflect.Type) map[string]bool {
 	names := map[string]bool{}
+	for _, name := range orderedFieldNames(t) {
+		names[name] = true
+	}
+	return names
+}
+
+// orderedFieldNames is the member names encoding/json decodes into the
+// fields of the struct type t, in field order.
+func orderedFieldNames(t reflect.Type) []string {
+	var names []string
 	for i := 0; i < t.NumField(); i++ {
 		if name, decoded := memberName(t.Field(i)); decoded {
-			names[name] = true
+			names = append(names, name)
 		}
 	}
 	return names
@@ -840,6 +915,91 @@ func memberNameResult(body, defect, name string) result {
 		rejectCategory: "PARSE_ERROR",
 		reason:         fmt.Sprintf("%s contains %s member %s (member names are compared exactly, after JSON escapes are resolved)", body, defect, strconv.QuoteToASCII(name)),
 	}
+}
+
+// ---------------------------------------------------------------------------
+// form of the two §5.1 bodies (MUST match the Python verifier)
+// ---------------------------------------------------------------------------
+
+// challengeDateTimes names the challenge body members that bodyFormDefect
+// reads as a date-time, in the order it reads them. The response's issuedAt,
+// expiresAt and signedAt are not tested for the form: check 1 compares the
+// first two with the challenge body's, and no check reads signedAt. The
+// Python verifier's _CHALLENGE_DATE_TIMES holds the same names.
+var challengeDateTimes = []string{"issuedAt", "expiresAt"}
+
+// bodyFormDefect applies the AIP §5.1.4 rule on the form of the two §5.1
+// bodies in the fixture text raw, which runs after the rule on their member
+// names (memberNameDefect) and before check 1. Three tests, in this order.
+// The object test: the challenge body, then the response body, is a JSON
+// object. The member test: each member that §5.1.1 gives the challenge body,
+// then each that §5.1.2 gives the response body, read in the order the
+// section writes them (protocolMessageBodies), is written and holds a JSON
+// string; null is not a string. The date-time test: the challenge body's
+// issuedAt, then its expiresAt, read after JSON escapes are resolved, is an
+// RFC 3339 date-time (dateTimeDefect). The first defect decides: it returns
+// the REJECT [PARSE_ERROR] result naming the body or the member, and whether
+// there is one. A body that raw does not write is not tested; runFixture
+// fails a fixture that writes none before it calls this. The Python
+// verifier's _body_form_defect returns the same result.
+func bodyFormDefect(raw []byte) (result, bool) {
+	reject := func(format string, args ...any) (result, bool) {
+		return result{verdict: "REJECT", rejectCategory: "PARSE_ERROR", reason: fmt.Sprintf(format, args...)}, true
+	}
+	bodies := make([]map[string]json.RawMessage, len(protocolMessageBodies))
+	written := make([]bool, len(protocolMessageBodies))
+	for i, body := range protocolMessageBodies {
+		value, ok := memberAt(raw, body.path)
+		if !ok {
+			continue
+		}
+		if kind := jsonType(value); kind != "an object" {
+			return reject("%s is %s, not a JSON object", body.name, kind)
+		}
+		written[i] = json.Unmarshal(value, &bodies[i]) == nil
+	}
+	for i, body := range protocolMessageBodies {
+		if !written[i] {
+			continue
+		}
+		for _, name := range body.order {
+			value, ok := bodies[i][name]
+			if !ok {
+				return reject("%s.%s is missing", body.name, name)
+			}
+			if kind := jsonType(value); kind != "a string" {
+				return reject("%s.%s is %s, not a JSON string", body.name, name, kind)
+			}
+		}
+	}
+	if written[0] {
+		for _, name := range challengeDateTimes {
+			var value string
+			_ = json.Unmarshal(bodies[0][name], &value) // a JSON string, by the member test
+			if defect := dateTimeDefect(value); defect != "" {
+				return reject("%s.%s is not an RFC 3339 date-time: %s", protocolMessageBodies[0].name, name, defect)
+			}
+		}
+	}
+	return result{}, false
+}
+
+// dateTimeDefect returns what keeps s from being a date-time in the form AIP
+// §5.1.4 gives the challenge body's issuedAt and expiresAt, or the empty
+// string when s is in that form: the form parseRFC3339 reads, naming an
+// instant that falls in a year from 0000 to 9999 in UTC, the years the
+// §5.1.3 normalized form can write. The value is written as
+// strconv.QuoteToASCII writes it, as the Python verifier's
+// _date_time_defect writes it.
+func dateTimeDefect(s string) string {
+	t, problem := readRFC3339(s)
+	if problem == "" {
+		if year := t.Year(); year >= 0 && year <= 9999 {
+			return ""
+		}
+		problem = "{} names an instant outside the years 0000 to 9999 in UTC"
+	}
+	return strings.Replace(problem, "{}", strconv.QuoteToASCII(s), 1)
 }
 
 // memberAt returns the value at path, the member names that lead to it from
@@ -1149,12 +1309,24 @@ var noUTCOffset = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0
 // reads the same values as the same times, with the same messages, each
 // writing the value as strconv.QuoteToASCII writes it.
 func parseRFC3339(s string) (time.Time, error) {
+	t, problem := readRFC3339(s)
+	if problem != "" {
+		return time.Time{}, errors.New(strings.Replace(problem, "{}", strconv.QuoteToASCII(s), 1))
+	}
+	return t, nil
+}
+
+// readRFC3339 reads s as parseRFC3339 does. For a value it does not read, it
+// returns the message with {} where the quoted value goes, which
+// parseRFC3339 and dateTimeDefect write as strconv.QuoteToASCII does. The
+// Python verifier's _read_rfc3339 returns the same messages.
+func readRFC3339(s string) (time.Time, string) {
 	m := rfc3339DateTime.FindStringSubmatch(s)
 	if m == nil {
 		if noUTCOffset.MatchString(s) {
-			return time.Time{}, fmt.Errorf("%s has no UTC offset", strconv.QuoteToASCII(s))
+			return time.Time{}, "{} has no UTC offset"
 		}
-		return time.Time{}, fmt.Errorf("%s is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm", strconv.QuoteToASCII(s))
+		return time.Time{}, "{} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
 	}
 	// Each group read here is digits, or empty (0) for the offset of Z.
 	num := func(group string) int {
@@ -1180,7 +1352,7 @@ func parseRFC3339(s string) (time.Time, error) {
 		{"UTC offset minute", offsetMinute, 0, 59},
 	} {
 		if f.value < f.low || f.value > f.high {
-			return time.Time{}, fmt.Errorf("the %s of %s is out of range", f.name, strconv.QuoteToASCII(s))
+			return time.Time{}, "the " + f.name + " of {} is out of range"
 		}
 	}
 	nsec := num((m[7] + "000000000")[:9])
@@ -1188,7 +1360,7 @@ func parseRFC3339(s string) (time.Time, error) {
 	if m[8] == "-" {
 		offset = -offset
 	}
-	return time.Date(year, time.Month(month), day, hour, minute, second, nsec, time.UTC).Add(-offset), nil
+	return time.Date(year, time.Month(month), day, hour, minute, second, nsec, time.UTC).Add(-offset), ""
 }
 
 // ---------------------------------------------------------------------------
@@ -1220,9 +1392,10 @@ type result struct {
 // read, the result is a fixtureError naming that member instead of a
 // verdict; checkVerifierState refuses the other verifierState values the
 // checks cannot use before the fixture reaches them. runFixture applies the
-// rule on the bodies' member names (memberNameDefect) before check 1, so a
-// transcript the checks read has each body member under a name its section
-// gives the body, once.
+// rule on the bodies' member names (memberNameDefect) and then the rule on
+// their form (bodyFormDefect) before check 1, so a transcript the checks read
+// has each member its section gives the body, once, as a JSON string, and a
+// challenge issuedAt and expiresAt that are date-times.
 func verifyChallengeResponse(cr *ChallengeResponse, vs VerifierState) result {
 	// (1) The response echoes the challenge body, whose canonical payload the
 	// signature covers, and the signature verifies
@@ -1499,10 +1672,21 @@ func runFixture(w io.Writer, path string, read func(string) ([]byte, error)) boo
 		return false
 	}
 
+	for _, body := range protocolMessageBodies {
+		if _, written := memberAt(b, body.path); !written {
+			fmt.Fprintf(w, "FAIL  %s\n       fixture error: %v\n", path, &memberError{strings.Join(body.path, "."), "missing"})
+			return false
+		}
+	}
+
 	var r result
-	if f.nameDefect != nil {
+	refused := f.nameDefect != nil
+	if refused {
 		r = *f.nameDefect
 	} else {
+		r, refused = bodyFormDefect(b)
+	}
+	if !refused {
 		r = verifyChallengeResponse(f.ChallengeResponse, f.VerifierState)
 	}
 	if r.fixtureError != "" {

@@ -12,6 +12,26 @@ compared code point for code point after JSON escapes are resolved. Inside the
 two bodies this is a verdict; a name written twice outside them is a load
 error, as the load-error fixtures below show.
 
+Next, and still before check 1, both verifiers reject a transcript with a
+body outside the form §5.1.1 and §5.1.2 define, with the category AIP §5.1.4
+gives it (`PARSE_ERROR`). Three tests run in this order, and the first
+defect decides the reason line, which is the same in both verifiers:
+
+1. The challenge body, then the response body, is a JSON object:
+   `response is an array, not a JSON object`.
+2. Each member §5.1.1 gives the challenge body, then each §5.1.2 gives the
+   response body, in the order the section writes them, is present and is a
+   JSON string; `null` is not a string: `response.keyId is missing`,
+   `challenge.nonce is null, not a JSON string`.
+3. The challenge body's `issuedAt`, then its `expiresAt`, is an RFC 3339
+   date-time in the form [how it works](how-it-works.md) gives:
+   `challenge.expiresAt is not an RFC 3339 date-time: "2026-05-28T00:03:00" has no UTC offset`.
+   The response's timestamps are not tested for the form.
+
+A `challengeResponse` that writes no `challenge` or no `response` holds no
+transcript: it fails its fixture with
+`fixture error: challengeResponse.challenge: missing`, as a load error does.
+
 Both verifiers apply the AIP §5.1 checks in this order; the first that
 fails decides the reject category:
 
@@ -29,11 +49,10 @@ fails decides the reject category:
 
 When an echoed field differs, the reason shows both values; the
 `UNTRUSTED_KEY` and `UNTRUSTED_ISSUER` reasons and the ACCEPT note show the
-DID they name; the `CHALLENGE_EXPIRED` reason for a `challenge.expiresAt`
-that is not a date-time of the form both verifiers read shows that value;
-and a `PARSE_ERROR` reason shows the duplicate or undefined member name.
-Each is written in double quotes, escaped as Go's `strconv.QuoteToASCII`
-escapes it, so both verifiers print the same bytes.
+DID they name; and a `PARSE_ERROR` reason shows the duplicate or undefined
+member name, or the challenge timestamp that is not a date-time. Each is
+written in double quotes, escaped as Go's `strconv.QuoteToASCII` escapes it,
+so both verifiers print the same bytes.
 
 All fixtures use:
 
@@ -60,6 +79,13 @@ All fixtures use:
 | `fixtures/challenge-response-case-variant-member.json` | REJECT (PARSE_ERROR) | The valid transcript with a member added after the response's `publicKey`: its name is `publicKey` with U+212A KELVIN SIGN in place of the `K`, and it holds the unbound test key. Refused before check 1: compared code point for code point, the name is not one the response body defines. The reason names it as an `undefined` member of the response. |
 | `fixtures/challenge-response-undefined-member-non-ascii.json` | REJECT (PARSE_ERROR) | The valid transcript with an added response member whose name is `issuedAt` with U+0131 LATIN SMALL LETTER DOTLESS I in place of the `i`. Refused before check 1: compared code point for code point, the name is not one the response body defines. The reason names it as an `undefined` member of the response. |
 | `fixtures/challenge-response-undefined-member-ascii.json` | REJECT (PARSE_ERROR) | The valid transcript with an added response member named `issued_at`. Refused before check 1: the name is not one the response body defines, although a decoder that maps snake_case names onto camelCase ones could read it as `issuedAt`. The reason names it as an `undefined` member of the response. |
+| `fixtures/challenge-response-challenge-not-an-object.json` | REJECT (PARSE_ERROR) | The valid transcript with the challenge body written as a JSON array of its six values, in the order §5.1.1 writes the members. Refused before check 1, although a decoder that reads an array by position could fill every member. The reason is `challenge is an array, not a JSON object`. |
+| `fixtures/challenge-response-response-not-an-object.json` | REJECT (PARSE_ERROR) | The valid transcript with the response body written as a JSON string that holds the valid response body's JSON text. Refused before check 1, although a decoder that parses the string again could read every member. The reason is `response is a string, not a JSON object`. |
+| `fixtures/challenge-response-missing-member.json` | REJECT (PARSE_ERROR) | The valid transcript with the response's `keyId` left out. No check reads `keyId`, so only the form test refuses the transcript. The reason is `response.keyId is missing`. |
+| `fixtures/challenge-response-null-member.json` | REJECT (PARSE_ERROR) | The valid transcript with the response's `signedAt` set to `null`. No check reads `signedAt`, so only the form test refuses the transcript; `null` is not a JSON string. The reason is `response.signedAt is null, not a JSON string`. |
+| `fixtures/challenge-response-non-string-member.json` | REJECT (PARSE_ERROR) | The valid transcript with the challenge's `expiresAt` set to the JSON number `1779926580`, the valid `expiresAt` in seconds since 1970-01-01T00:00:00Z. Refused before check 1. The reason is `challenge.expiresAt is a number, not a JSON string`. |
+| `fixtures/challenge-response-issued-at-not-date-time.json` | REJECT (PARSE_ERROR) | The valid transcript with the challenge's `issuedAt` set to `2026-05-27 23:58:00Z`, a space in place of the `T`. Refused before check 1, which would otherwise refuse the response's echo as `SIGNATURE_INVALID`. The reason names `challenge.issuedAt` as not an RFC 3339 date-time. |
+| `fixtures/challenge-response-expires-at-not-date-time.json` | REJECT (PARSE_ERROR) | The valid transcript with the challenge's `expiresAt` set to `2026-05-28T00:03:00`, which has no UTC offset. Refused before check 1, which would otherwise refuse the response's echo as `SIGNATURE_INVALID`. The reason names `challenge.expiresAt` as not an RFC 3339 date-time. |
 
 ## Load-error fixtures
 

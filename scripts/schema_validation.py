@@ -10,10 +10,14 @@ Contract: every fixture's challengeResponse.challenge validates against the
 challenge-body schema and challengeResponse.response against the response-body
 schema, except a fixture listed in EXEMPTIONS. A listed fixture holds a body
 member whose name AIP §5.1.1 or §5.1.2 does not give the body, which the
-closed schemas (additionalProperties false) refuse by construction and both
-reference verifiers reject before check 1 (PARSE_ERROR); it passes only when
-the one schema error it is listed with is its only error. Any other schema
-failure means fixtures and schemas have drifted apart.
+closed schemas (additionalProperties false) refuse by construction, or a body
+outside the form those sections define (a body that is not a JSON object, a
+member that is missing or is not a JSON string, a challenge issuedAt or
+expiresAt that is not a date-time), which the schemas refuse by their type,
+required and format keywords. Both reference verifiers reject each before
+check 1 (PARSE_ERROR); it passes only when the one schema error it is listed
+with is its only error. Any other schema failure means fixtures and schemas
+have drifted apart.
 
 Every fixture also follows the reasonContains pin rule: a fixture whose
 expected.verifyResult is REJECT pins a non-empty expected.reasonContains, and
@@ -82,9 +86,11 @@ def is_date_time(value: object) -> bool:
 FORMAT_CHECKER = FormatChecker(formats=())
 FORMAT_CHECKER.checks("date-time")(is_date_time)
 
-# The fixtures that fail the closed body schemas by construction, each with
-# the one schema error it is listed with: the body, the JSON path and the
-# message.
+# The fixtures that fail the body schemas by construction, each with the one
+# schema error it is listed with: the body, the JSON path and the message.
+# The first three hold a member the closed schemas do not define; the others
+# hold a body outside the form the schemas define, and the message of a type
+# error writes the value as Python's repr does.
 EXEMPTIONS = {
     "challenge-response-case-variant-member.json": (
         "response", "$", "Additional properties are not allowed ('public\N{KELVIN SIGN}ey' was unexpected)",
@@ -94,6 +100,23 @@ EXEMPTIONS = {
     ),
     "challenge-response-undefined-member-ascii.json": (
         "response", "$", "Additional properties are not allowed ('issued_at' was unexpected)",
+    ),
+    "challenge-response-challenge-not-an-object.json": (
+        "challenge", "$",
+        "['ClvWi9D7pyXv3ttNMoKSQIct2T6MCf6Eme9f06GC6wY', 'did:opena2a:agent:agent_conformance_test_001', 'nJKmKdgYM3lMNkzxAGiNdA', '2026-05-27T23:58:00Z', '2026-05-28T00:03:00Z', 'did:opena2a:authority:opena2a.org'] is not of type 'object'",
+    ),
+    "challenge-response-response-not-an-object.json": (
+        "response", "$",
+        "'{\"agentDid\":\"did:opena2a:agent:agent_conformance_test_001\",\"challenge\":\"ClvWi9D7pyXv3ttNMoKSQIct2T6MCf6Eme9f06GC6wY\",\"nonce\":\"nJKmKdgYM3lMNkzxAGiNdA\",\"issuedAt\":\"2026-05-27T23:58:00Z\",\"expiresAt\":\"2026-05-28T00:03:00Z\",\"signature\":\"8bno3dn0bwJ4/CiC9D8fq6ScFBdjVZAw8gp1I+gL6bUMdxoaKcyMt1h8SYteAWD1YZZnVuf7mUsBlw2dvB1TBw\",\"publicKey\":\"PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw\",\"keyId\":\"did:opena2a:agent:agent_conformance_test_001#key-1\",\"signedAt\":\"2026-05-27T23:58:30Z\",\"algorithm\":\"Ed25519\"}' is not of type 'object'",
+    ),
+    "challenge-response-missing-member.json": ("response", "$", "'keyId' is a required property"),
+    "challenge-response-null-member.json": ("response", "$.signedAt", "None is not of type 'string'"),
+    "challenge-response-non-string-member.json": ("challenge", "$.expiresAt", "1779926580 is not of type 'string'"),
+    "challenge-response-issued-at-not-date-time.json": (
+        "challenge", "$.issuedAt", "'2026-05-27 23:58:00Z' is not a 'date-time'",
+    ),
+    "challenge-response-expires-at-not-date-time.json": (
+        "challenge", "$.expiresAt", "'2026-05-28T00:03:00' is not a 'date-time'",
     ),
 }
 

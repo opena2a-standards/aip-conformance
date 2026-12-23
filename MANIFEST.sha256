@@ -1,13 +1,20 @@
 # AIP conformance fixtures (§5.1 challenge-response, §6.1 trust-score composition) — SHA-256 (per file, path-sorted)
 # Re-running scripts/generate-fixtures MUST reproduce these exact hashes.
 39f7988ab502673c0f9bd9ec65532ae82cd4be994faef406505e841d421950db  fixtures/challenge-response-case-variant-member.json
+8e3a8138dc76b2edab8ebbbf103efe2f30e08547d097fa4ff5e8c55f6713ace0  fixtures/challenge-response-challenge-not-an-object.json
 7aa39b6587cfd92eec8074da56b9ca589a8f21b965e9799873379810ad44ddce  fixtures/challenge-response-duplicate-member-challenge.json
 0ed05351b1b8b078875424dbc4008de909ec6ad2108943f4ef9df090f8d38025  fixtures/challenge-response-duplicate-member-response.json
 319a982e1c8a96f69b100a642d6c6755ecfb6dce3a9abba2239c68ff10c9cb1d  fixtures/challenge-response-echoed-agent-differs.json
 20b98d88303fe22b9c9b4d18f5c03805bafcb885a4a2bef5a2ddbee5b3ee2d46  fixtures/challenge-response-echoed-nonce-differs.json
+87003e7f94f2209e0a8b57d8d606a059c28b71f1d871b92d86363ff158f9ea4b  fixtures/challenge-response-expires-at-not-date-time.json
+ceac460ff175216fa7116af2f7ec0a24ab2c57368858c9ee199948713e225cd4  fixtures/challenge-response-issued-at-not-date-time.json
+576b5376bbce233240dfc14421894c5ddf15ec2a8bc64fede283fe6ee1038a90  fixtures/challenge-response-missing-member.json
 25daeb7d22c2b3a0bd7d4df8be331b39b39c47a46bdd5bdda6f1e0301305f2e7  fixtures/challenge-response-no-trusted-issuers.json
+bc5e2fb7d8b3c07b717f1afb850794f7471b6d97ed691f90cfb5a8f45c07084d  fixtures/challenge-response-non-string-member.json
+8ee1215f3aa8ffd96d65331e2d5f0402dd0aaf5f0190b020cfeb663ef9b72ffc  fixtures/challenge-response-null-member.json
 36c17aa0bf0a7fe546ad0838029338552dd45aee535683649bf0bde05958a50a  fixtures/challenge-response-other-agent-key.json
 b742c9d06c314eb6ed765c1a3edab221b5a310c27121a8f14e54f9e6913d4ba1  fixtures/challenge-response-replay.json
+4e5a117841634f05dffbdd8457313c214f0effb8e69cbcd2bcebccc50065e9d2  fixtures/challenge-response-response-not-an-object.json
 bc4b0ccd7156da12ad75e35f2b04b53cf0585e5080599b6f14279cd403092b2a  fixtures/challenge-response-stale-challenge.json
 e271d5a92ebc81eb81d0563093f1961af461518d5990ef1b076d2dab9301c4ba  fixtures/challenge-response-undefined-member-ascii.json
 bf2fcf82798685f3a59cd4a7ace5d33af67d0532a4c7b738eb63f51a682e8361  fixtures/challenge-response-undefined-member-non-ascii.json

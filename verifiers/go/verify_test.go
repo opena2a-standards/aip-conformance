@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -861,22 +862,30 @@ func TestEachTimestampIsReadAsInPython(t *testing.T) {
 // and unreadTimestamps, as a challenge issuedAt or expiresAt that the
 // response echoes as written, under the shipped signature or under one made
 // over the payload the verifier builds, gets the verdict, category and
-// reason that ../python/verify.py gives the same file. The cases are built
-// from the valid fixture.
+// reason that ../python/verify.py gives the same file. A timestamp the
+// verifier does not read, and one it reads as an instant outside the years
+// 0000 to 9999 in UTC, is REJECT [PARSE_ERROR] before check 1, whatever the
+// signature, with the value written as strconv.QuoteToASCII writes it. The
+// cases are built from the valid fixture.
 func TestEachTimestampGetsThePythonVerdict(t *testing.T) {
 	const shipped = "2026-05-28T00:03:00Z"
 	badSignature := "Ed25519 signature did not verify against the canonical 5-field payload"
 	type timestampCase struct {
 		value, signed string // the value and the form the verifier signs
 		afterClock    bool
-		problem       string // the message for a value the verifier does not read
+		problem       string // the message for a value outside the date-time form
 	}
 	var cases []timestampCase
 	for _, tc := range readTimestamps {
-		cases = append(cases, timestampCase{tc.value, tc.utc, tc.afterClock, ""})
+		problem := ""
+		// A UTC form with a sign or a fifth year digit is longer than shipped.
+		if len(tc.utc) != len(shipped) {
+			problem = "{} names an instant outside the years 0000 to 9999 in UTC"
+		}
+		cases = append(cases, timestampCase{tc.value, tc.utc, tc.afterClock, problem})
 	}
 	for _, tc := range unreadTimestamps {
-		cases = append(cases, timestampCase{tc.value, tc.value, false, strings.Replace(tc.problem, "{}", strconv.QuoteToASCII(tc.value), 1)})
+		cases = append(cases, timestampCase{tc.value, tc.value, false, tc.problem})
 	}
 	for _, tc := range cases {
 		withMember := func(member string, sign bool) map[string]any {
@@ -888,20 +897,30 @@ func TestEachTimestampGetsThePythonVerdict(t *testing.T) {
 			}
 			return doc
 		}
+		formDefect := func(member string) string {
+			return "challenge." + member + " is not an RFC 3339 date-time: " + strings.Replace(tc.problem, "{}", strconv.QuoteToASCII(tc.value), 1)
+		}
 		t.Run(fmt.Sprintf("expiresAt %q under the shipped signature", tc.value), func(t *testing.T) {
-			if tc.signed == shipped {
+			switch {
+			case tc.problem != "":
+				assertVerdict(t, withMember("expiresAt", false), "REJECT", "PARSE_ERROR", formDefect("expiresAt"))
+			case tc.signed == shipped:
 				assertVerdict(t, withMember("expiresAt", false), "ACCEPT", "", "")
-			} else {
+			default:
 				assertVerdict(t, withMember("expiresAt", false), "REJECT", "SIGNATURE_INVALID", badSignature)
 			}
 		})
 		t.Run(fmt.Sprintf("issuedAt %q signed over %q", tc.value, tc.signed), func(t *testing.T) {
-			assertVerdict(t, withMember("issuedAt", true), "ACCEPT", "", "")
+			if tc.problem != "" {
+				assertVerdict(t, withMember("issuedAt", true), "REJECT", "PARSE_ERROR", formDefect("issuedAt"))
+			} else {
+				assertVerdict(t, withMember("issuedAt", true), "ACCEPT", "", "")
+			}
 		})
 		t.Run(fmt.Sprintf("expiresAt %q signed over %q", tc.value, tc.signed), func(t *testing.T) {
 			switch {
 			case tc.problem != "":
-				assertVerdict(t, withMember("expiresAt", true), "REJECT", "CHALLENGE_EXPIRED", "challenge.expiresAt is not RFC 3339: "+tc.problem)
+				assertVerdict(t, withMember("expiresAt", true), "REJECT", "PARSE_ERROR", formDefect("expiresAt"))
 			case tc.afterClock:
 				assertVerdict(t, withMember("expiresAt", true), "ACCEPT", "", "")
 			default:
@@ -912,11 +931,13 @@ func TestEachTimestampGetsThePythonVerdict(t *testing.T) {
 	}
 }
 
-// TestUnreadableExpiresAtReasonQuotesTheValue: the CHALLENGE_EXPIRED reason
-// for a signed expiresAt the verifier does not read shows the value as
+// TestUnreadableExpiresAtReasonQuotesTheValue: the reason for a signed
+// expiresAt the verifier does not read shows the value as
 // strconv.QuoteToASCII writes it, whatever quotes, control characters or
-// characters outside ASCII it holds. ../python/test_verify.py holds the same
-// cases and expects the same lines.
+// characters outside ASCII it holds: the PARSE_ERROR reason the fixture gets
+// before check 1, and the CHALLENGE_EXPIRED reason the expiry check gives
+// the same transcript. ../python/test_verify.py holds the same cases and
+// expects the same lines.
 func TestUnreadableExpiresAtReasonQuotesTheValue(t *testing.T) {
 	const form = " is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
 	for _, tc := range []struct{ value, problem string }{
@@ -936,7 +957,19 @@ func TestUnreadableExpiresAtReasonQuotesTheValue(t *testing.T) {
 			object(doc, "challengeResponse", "challenge")["expiresAt"] = tc.value
 			object(doc, "challengeResponse", "response")["expiresAt"] = tc.value
 			signChallenge(t, doc, nil)
-			assertVerdict(t, doc, "REJECT", "CHALLENGE_EXPIRED", "challenge.expiresAt is not RFC 3339: "+tc.problem)
+			assertVerdict(t, doc, "REJECT", "PARSE_ERROR", "challenge.expiresAt is not an RFC 3339 date-time: "+tc.problem)
+			text, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := parseFixture(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := result{verdict: "REJECT", rejectCategory: "CHALLENGE_EXPIRED", reason: "challenge.expiresAt is not RFC 3339: " + tc.problem}
+			if got := verifyChallengeResponse(f.ChallengeResponse, f.VerifierState); got != want {
+				t.Errorf("the checks give %+v, want %+v", got, want)
+			}
 		})
 	}
 }
@@ -1582,6 +1615,216 @@ func TestBodyMemberNameRuleRejectsBeforeCheck1(t *testing.T) {
 				t.Errorf("exit %d, stdout:\n%s\nwant exit 0, stdout:\n%s", code, out, want)
 			}
 		})
+	}
+}
+
+// notStrings holds a value of each JSON type that is not a string, with the
+// name both verifiers give the type. ../python/test_verify.py holds the same
+// table as NOT_STRINGS.
+var notStrings = []struct {
+	value any
+	kind  string
+}{
+	{nil, "null"}, {7, "a number"}, {false, "a boolean"}, {[]any{}, "an array"}, {map[string]any{}, "an object"},
+}
+
+// bodyMembers holds the members AIP §5.1.1 gives the challenge body and
+// §5.1.2 the response body, in the order each section writes them.
+// ../python/test_verify.py holds the same table as BODY_MEMBERS.
+var bodyMembers = []struct {
+	body    string
+	members []string
+}{
+	{"challenge", []string{"challenge", "agentDid", "nonce", "issuedAt", "expiresAt", "issuerDid"}},
+	{"response", []string{"agentDid", "challenge", "nonce", "issuedAt", "expiresAt", "signature", "publicKey", "keyId", "signedAt", "algorithm"}},
+}
+
+// TestBodyFormRuleRejectsBeforeCheck1: before check 1 and after the rule on
+// member names, a transcript with a §5.1 body outside the form AIP §5.1.1
+// and §5.1.2 define is REJECT [PARSE_ERROR]: a body that is not a JSON
+// object, a member its section gives it that is missing or is not a JSON
+// string, null included, and a challenge issuedAt or expiresAt that is not
+// an RFC 3339 date-time. The object test runs over the challenge body, then
+// the response body; then the member test over the two in the same order,
+// each body's members in the order its section writes them; then the
+// date-time test over the challenge's issuedAt, then its expiresAt. The
+// response's timestamps are not tested for the date-time form. A
+// challengeResponse that writes no challenge or no response is a fixture
+// error. The cases are built from the valid fixture.
+// ../python/test_verify.py builds the same cases and expects the same lines.
+func TestBodyFormRuleRejectsBeforeCheck1(t *testing.T) {
+	const form = "is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
+	cr := func(doc map[string]any) map[string]any { return object(doc, "challengeResponse") }
+	body := func(doc map[string]any, name string) map[string]any { return object(doc, "challengeResponse", name) }
+	type formCase struct {
+		name   string
+		edit   func(doc map[string]any)
+		reason string
+	}
+	var cases []formCase
+
+	// A body that is not a JSON object.
+	for _, b := range bodyMembers {
+		values := append(notStrings[:4:4], struct {
+			value any
+			kind  string
+		}{"{}", "a string"})
+		for _, v := range values {
+			cases = append(cases, formCase{b.body + " body that is " + v.kind,
+				func(doc map[string]any) { cr(doc)[b.body] = v.value },
+				b.body + " is " + v.kind + ", not a JSON object"})
+		}
+	}
+	cases = append(cases, formCase{"neither body is an object: the challenge body is tested first",
+		func(doc map[string]any) { cr(doc)["challenge"], cr(doc)["response"] = []any{}, 7 },
+		"challenge is an array, not a JSON object"})
+
+	// A member that is missing or is not a JSON string.
+	for _, b := range bodyMembers {
+		for _, member := range b.members {
+			cases = append(cases, formCase{b.body + "." + member + " missing",
+				func(doc map[string]any) { delete(body(doc, b.body), member) },
+				b.body + "." + member + " is missing"})
+			for _, v := range notStrings {
+				cases = append(cases, formCase{b.body + "." + member + " " + v.kind,
+					func(doc map[string]any) { body(doc, b.body)[member] = v.value },
+					b.body + "." + member + " is " + v.kind + ", not a JSON string"})
+			}
+		}
+	}
+
+	// A challenge issuedAt or expiresAt that is not a date-time, echoed as
+	// written, under the shipped signature and under one made over the value
+	// as written.
+	for _, tc := range []struct{ member, value, problem string }{
+		{"issuedAt", "2026-05-27 23:58:00Z", `"2026-05-27 23:58:00Z" ` + form},
+		{"expiresAt", "2026-05-28T00:03:00", `"2026-05-28T00:03:00" has no UTC offset`},
+		{"issuedAt", "2026-05-27t23:58:00z", `"2026-05-27t23:58:00z" ` + form},
+		{"expiresAt", "2026-05-28T00:03:60Z", `the second of "2026-05-28T00:03:60Z" is out of range`},
+		{"issuedAt", "2026-02-30T00:00:00Z", `the day of "2026-02-30T00:00:00Z" is out of range`},
+		{"expiresAt", "", `"" ` + form},
+		{"issuedAt", "caf\u00e9 \"now\"", `"caf\u00e9 \"now\"" ` + form},
+		{"issuedAt", "0000-01-01T00:00:00+00:01", `"0000-01-01T00:00:00+00:01" names an instant outside the years 0000 to 9999 in UTC`},
+		{"expiresAt", "9999-12-31T23:59:00-00:01", `"9999-12-31T23:59:00-00:01" names an instant outside the years 0000 to 9999 in UTC`},
+	} {
+		for _, sign := range []bool{false, true} {
+			cases = append(cases, formCase{fmt.Sprintf("challenge.%s %q, signed as written: %t", tc.member, tc.value, sign),
+				func(doc map[string]any) {
+					body(doc, "challenge")[tc.member] = tc.value
+					body(doc, "response")[tc.member] = tc.value
+					if sign {
+						signChallenge(t, doc, nil)
+					}
+				},
+				"challenge." + tc.member + " is not an RFC 3339 date-time: " + tc.problem})
+		}
+	}
+
+	// The first defect decides.
+	cases = append(cases,
+		formCase{"a response that is not an object and a challenge member missing: the object test runs first",
+			func(doc map[string]any) { delete(body(doc, "challenge"), "nonce"); cr(doc)["response"] = []any{} },
+			"response is an array, not a JSON object"},
+		formCase{"a member missing in each body: the challenge body is tested first",
+			func(doc map[string]any) {
+				delete(body(doc, "challenge"), "issuerDid")
+				delete(body(doc, "response"), "agentDid")
+			},
+			"challenge.issuerDid is missing"},
+		formCase{"two members of a body: the first in the order the section writes them",
+			func(doc map[string]any) {
+				body(doc, "response")["algorithm"] = nil
+				delete(body(doc, "response"), "signature")
+			},
+			"response.signature is missing"},
+		formCase{"a challenge issuedAt that is not a date-time and a response member missing: the member test runs first",
+			func(doc map[string]any) {
+				body(doc, "challenge")["issuedAt"] = "tomorrow"
+				delete(body(doc, "response"), "algorithm")
+			},
+			"response.algorithm is missing"},
+		formCase{"neither challenge timestamp is a date-time: issuedAt is tested first",
+			func(doc map[string]any) {
+				body(doc, "challenge")["expiresAt"] = "2026-05-28"
+				body(doc, "challenge")["issuedAt"] = "2026-05-27"
+			},
+			`challenge.issuedAt is not an RFC 3339 date-time: "2026-05-27" has no UTC offset`},
+		formCase{"an undefined challenge member and a response that is not an object: the member-name rule runs first",
+			func(doc map[string]any) { body(doc, "challenge")["Nonce"] = "x"; cr(doc)["response"] = []any{} },
+			memberNameReason("challenge", "undefined", `"Nonce"`)},
+		formCase{"before check 3 reads a clock that is not a date-time",
+			func(doc map[string]any) {
+				object(doc, "verifierState")["clockRfc3339"] = "not-a-time"
+				delete(body(doc, "response"), "keyId")
+			},
+			"response.keyId is missing"},
+	)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := validDoc(t)
+			tc.edit(doc)
+			assertVerdict(t, doc, "REJECT", "PARSE_ERROR", tc.reason)
+		})
+	}
+
+	t.Run("the response's timestamps are not tested for the date-time form", func(t *testing.T) {
+		doc := validDoc(t)
+		body(doc, "response")["signedAt"] = "tomorrow"
+		assertVerdict(t, doc, "ACCEPT", "", "")
+		for member, signed := range map[string]string{"issuedAt": "2026-05-27T23:58:00Z", "expiresAt": "2026-05-28T00:03:00Z"} {
+			doc := validDoc(t)
+			body(doc, "response")[member] = "tomorrow"
+			assertVerdict(t, doc, "REJECT", "SIGNATURE_INVALID", echoMismatch(member, "tomorrow", signed))
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		edit   func(doc map[string]any)
+		member string
+	}{
+		{"no challenge", func(doc map[string]any) { delete(cr(doc), "challenge") }, "challenge"},
+		{"no response", func(doc map[string]any) { delete(cr(doc), "response") }, "response"},
+		{"neither", func(doc map[string]any) { doc["challengeResponse"] = map[string]any{} }, "challenge"},
+		{"no challenge and a response that is not an object",
+			func(doc map[string]any) { doc["challengeResponse"] = map[string]any{"response": []any{}} }, "challenge"},
+	} {
+		t.Run("a challengeResponse without a body is a fixture error: "+tc.name, func(t *testing.T) {
+			doc := validDoc(t)
+			tc.edit(doc)
+			text, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, code, out := runText(t, string(text)+"\n")
+			if want := failBlock(path, "fixture error: challengeResponse."+tc.member+": missing"); code != 1 || out != want {
+				t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, out, want)
+			}
+		})
+	}
+}
+
+// TestBodyMembersAreTheSchemaRequiredMembers: the members the form rule
+// requires of each §5.1 body are the required members of its vendored AIP
+// schema, in the schema's order.
+func TestBodyMembersAreTheSchemaRequiredMembers(t *testing.T) {
+	for i, body := range protocolMessageBodies {
+		if body.name != bodyMembers[i].body || !slices.Equal(body.order, bodyMembers[i].members) {
+			t.Errorf("%s body: the rule reads %v, want %s %v", body.name, body.order, bodyMembers[i].body, bodyMembers[i].members)
+		}
+		raw, err := os.ReadFile(filepath.Join("..", "..", "schemas", "vendor", "agent-identity-protocol", body.name+"-body-v1.schema.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(body.order, schema.Required) {
+			t.Errorf("%s body: the rule reads %v, the schema requires %v", body.name, body.order, schema.Required)
+		}
 	}
 }
 

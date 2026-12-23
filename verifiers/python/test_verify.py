@@ -418,14 +418,11 @@ class UnreadableFixtureTest(unittest.TestCase):
                 )
 
     def test_other_error_is_reported_with_its_type(self) -> None:
-        # A missing echo reads as the empty string, so with agentDid removed
-        # from both bodies the echo matches and the canonical payload reads
-        # the challenge's agentDid.
-        def edit(d: dict) -> None:
-            for body in d["challengeResponse"].values():
-                body.pop("agentDid")
-
-        self.assert_fails_then_valid_passes(edited(self.text, edit), "error: KeyError: 'agentDid'")
+        # The verdict is compared with the expected member, which the fixture
+        # format requires and this copy does not write.
+        self.assert_fails_then_valid_passes(
+            edited(self.text, lambda d: d.pop("expected")), "error: KeyError: 'expected'"
+        )
 
     def test_signature_reject_does_not_read_verifier_state(self) -> None:
         """The signature check runs before any check reads a verifierState
@@ -531,13 +528,13 @@ class NoUtcOffsetTest(unittest.TestCase):
     and a fixture holding one prints the same lines under each of
     TIME_ZONES. As verifierState.clockRfc3339 it is a fixture error, as a
     clockRfc3339 the verifier cannot read is. A challenge issuedAt or
-    expiresAt with no UTC offset, under the shipped signature, which is
-    over the same value with Z appended, is rejected as SIGNATURE_INVALID,
-    and an expiresAt the verifier does not read, under a signature made
-    over it as written, is rejected as CHALLENGE_EXPIRED: for each challenge
-    case, the verdict and category that ../go/verify.go gives the same
-    file. The cases are built from the valid fixture, with the response
-    echoing the challenge's edited member."""
+    expiresAt with no UTC offset, or one the verifier does not read, is
+    rejected as PARSE_ERROR before check 1, under the shipped signature,
+    which is over the same value with Z appended, and under a signature
+    made over it as written: for each challenge case, the verdict, category
+    and reason that ../go/verify.go gives the same file. The cases are built
+    from the valid fixture, with the response echoing the challenge's edited
+    member."""
 
     def setUp(self) -> None:
         self.text = VALID.read_text(encoding="utf-8")
@@ -566,36 +563,19 @@ class NoUtcOffsetTest(unittest.TestCase):
                 )
 
     def test_challenge_timestamp_the_verifier_does_not_read_gets_the_go_verdict(self) -> None:
-        with self.assertRaises(ValueError) as unread:
-            verify._parse_rfc3339("tomorrow")
-        bad_signature = "Ed25519 signature did not verify against the canonical 5-field payload"
-        # (member, value, signed as written, category, reason)
+        no_offset = "has no UTC offset"
+        # (member, value, signed as written, what keeps it from the form)
         cases = [
-            ("expiresAt", "2026-05-28T00:03:00", False, "SIGNATURE_INVALID", bad_signature),
-            ("issuedAt", "2026-05-27T23:58:00", False, "SIGNATURE_INVALID", bad_signature),
-            (
-                "expiresAt",
-                "2026-05-28T00:03:00",
-                True,
-                "CHALLENGE_EXPIRED",
-                "challenge.expiresAt is not RFC 3339: \"2026-05-28T00:03:00\" has no UTC offset",
-            ),
-            (
-                "expiresAt",
-                "2026-05-28",
-                True,
-                "CHALLENGE_EXPIRED",
-                "challenge.expiresAt is not RFC 3339: \"2026-05-28\" has no UTC offset",
-            ),
-            (
-                "expiresAt",
-                "tomorrow",
-                True,
-                "CHALLENGE_EXPIRED",
-                f"challenge.expiresAt is not RFC 3339: {unread.exception}",
-            ),
+            ("expiresAt", "2026-05-28T00:03:00", False, no_offset),
+            ("issuedAt", "2026-05-27T23:58:00", False, no_offset),
+            ("expiresAt", "2026-05-28T00:03:00", True, no_offset),
+            ("issuedAt", "2026-05-27T23:58:00", True, no_offset),
+            ("expiresAt", "2026-05-28", True, no_offset),
+            ("expiresAt", "tomorrow", True, FORM.format("").strip()),
         ]
-        for member, value, signed, category, reason in cases:
+        category = "PARSE_ERROR"
+        for member, value, signed, problem in cases:
+            reason = f'challenge.{member} is not an RFC 3339 date-time: "{value}" {problem}'
 
             def edit(d: dict) -> None:
                 # The checks compare the response's echo of the member with
@@ -672,12 +652,15 @@ UNREAD_TIMESTAMPS = (
 
 class TimestampTest(unittest.TestCase):
     """A timestamp is read in the RFC 3339 form both verifiers read, as the
-    same UTC time, and a timestamp outside it is signed as written: each
-    case in READ_TIMESTAMPS and UNREAD_TIMESTAMPS gets the verdict, category
-    and reason that ../go/verify.go gives the same file, as a challenge
-    issuedAt or expiresAt that the response echoes as written, under the
-    shipped signature or under one made over the payload the verifier
-    builds. The cases are built from the valid fixture."""
+    same UTC time: each case in READ_TIMESTAMPS and UNREAD_TIMESTAMPS gets
+    the verdict, category and reason that ../go/verify.go gives the same
+    file, as a challenge issuedAt or expiresAt that the response echoes as
+    written, under the shipped signature or under one made over the payload
+    the verifier builds. A timestamp the verifier does not read, and one it
+    reads as an instant outside the years 0000 to 9999 in UTC, is REJECT
+    [PARSE_ERROR] before check 1, whatever the signature, with the value
+    written as _quote_ascii writes it. The cases are built from the valid
+    fixture."""
 
     def setUp(self) -> None:
         self.text = VALID.read_text(encoding="utf-8")
@@ -715,8 +698,10 @@ class TimestampTest(unittest.TestCase):
     def test_each_timestamp_gets_the_go_verdict(self) -> None:
         bad_signature = "Ed25519 signature did not verify against the canonical 5-field payload"
         shipped = "2026-05-28T00:03:00Z"
-        cases = [(value, utc, after, "") for value, utc, after in READ_TIMESTAMPS]
-        cases += [(value, value, False, problem.format(verify._quote_ascii(value))) for value, problem in UNREAD_TIMESTAMPS]
+        # A UTC form with a sign or a fifth year digit is longer than shipped.
+        outside = "{} names an instant outside the years 0000 to 9999 in UTC"
+        cases = [(value, utc, after, "" if len(utc) == len(shipped) else outside) for value, utc, after in READ_TIMESTAMPS]
+        cases += [(value, value, False, problem) for value, problem in UNREAD_TIMESTAMPS]
         for value, signed, after, problem in cases:
 
             def set_member(member: str, sign: bool = False) -> Callable[[dict], None]:
@@ -728,17 +713,24 @@ class TimestampTest(unittest.TestCase):
 
                 return edit
 
+            def form_defect(member: str) -> str:
+                return f"challenge.{member} is not an RFC 3339 date-time: " + problem.replace("{}", verify._quote_ascii(value), 1)
+
             with self.subTest(value=value, member="expiresAt", signature="shipped"):
-                if signed == shipped:
+                if problem:
+                    self.assert_verdict(set_member("expiresAt"), "REJECT", "PARSE_ERROR", form_defect("expiresAt"))
+                elif signed == shipped:
                     self.assert_verdict(set_member("expiresAt"), "ACCEPT")
                 else:
                     self.assert_verdict(set_member("expiresAt"), "REJECT", "SIGNATURE_INVALID", bad_signature)
             with self.subTest(value=value, member="issuedAt", signature="over " + signed):
-                self.assert_verdict(set_member("issuedAt", sign=True), "ACCEPT")
+                if problem:
+                    self.assert_verdict(set_member("issuedAt", sign=True), "REJECT", "PARSE_ERROR", form_defect("issuedAt"))
+                else:
+                    self.assert_verdict(set_member("issuedAt", sign=True), "ACCEPT")
             with self.subTest(value=value, member="expiresAt", signature="over " + signed):
                 if problem:
-                    reason = f"challenge.expiresAt is not RFC 3339: {problem}"
-                    self.assert_verdict(set_member("expiresAt", sign=True), "REJECT", "CHALLENGE_EXPIRED", reason)
+                    self.assert_verdict(set_member("expiresAt", sign=True), "REJECT", "PARSE_ERROR", form_defect("expiresAt"))
                 elif after:
                     self.assert_verdict(set_member("expiresAt", sign=True), "ACCEPT")
                 else:
@@ -746,10 +738,12 @@ class TimestampTest(unittest.TestCase):
                     self.assert_verdict(set_member("expiresAt", sign=True), "REJECT", "CHALLENGE_EXPIRED", reason)
 
     def test_unreadable_expires_at_reason_quotes_the_value(self) -> None:
-        """The CHALLENGE_EXPIRED reason for a signed expiresAt the verifier
-        does not read shows the value as Go's strconv.QuoteToASCII writes it,
-        whatever quotes, control characters or characters outside ASCII it
-        holds. ../go/verify_test.go holds the same cases and expects the same
+        """The reason for a signed expiresAt the verifier does not read
+        shows the value as Go's strconv.QuoteToASCII writes it, whatever
+        quotes, control characters or characters outside ASCII it holds: the
+        PARSE_ERROR reason the fixture gets before check 1, and the
+        CHALLENGE_EXPIRED reason the expiry check gives the same transcript.
+        ../go/verify_test.go holds the same cases and expects the same
         lines."""
         form = " is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
         for value, problem in (
@@ -771,7 +765,13 @@ class TimestampTest(unittest.TestCase):
                 sign_as_written(d)
 
             with self.subTest(value=value):
-                self.assert_verdict(edit, "REJECT", "CHALLENGE_EXPIRED", f"challenge.expiresAt is not RFC 3339: {problem}")
+                self.assert_verdict(edit, "REJECT", "PARSE_ERROR", f"challenge.expiresAt is not an RFC 3339 date-time: {problem}")
+                doc = json.loads(self.text)
+                edit(doc)
+                self.assertEqual(
+                    verify.verify_challenge_response(doc["challengeResponse"], doc["verifierState"]),
+                    verify.Result("REJECT", "CHALLENGE_EXPIRED", f"challenge.expiresAt is not RFC 3339: {problem}"),
+                )
 
     def test_clock_outside_years_1_to_9999_is_read(self) -> None:
         def clock(value: str) -> Callable[[dict], None]:
@@ -1610,6 +1610,213 @@ class BodyMemberNameRuleTest(unittest.TestCase):
                 schema = json.loads((vendor / f"{name}-body-v1.schema.json").read_text(encoding="utf-8"))
                 self.assertIs(schema.get("additionalProperties"), False)
                 self.assertEqual(set(schema["properties"]), set(defined))
+
+
+# A value of each JSON type that is not a string, with the name both
+# verifiers give the type. ../go/verify_test.go holds the same table as
+# notStrings.
+NOT_STRINGS = ((None, "null"), (7, "a number"), (False, "a boolean"), ([], "an array"), ({}, "an object"))
+
+# The members AIP §5.1.1 gives the challenge body and §5.1.2 the response
+# body, in the order each section writes them. ../go/verify_test.go holds the
+# same table as bodyMembers.
+BODY_MEMBERS = (
+    ("challenge", ("challenge", "agentDid", "nonce", "issuedAt", "expiresAt", "issuerDid")),
+    ("response", ("agentDid", "challenge", "nonce", "issuedAt", "expiresAt",
+                  "signature", "publicKey", "keyId", "signedAt", "algorithm")),
+)
+
+
+class BodyFormRuleTest(unittest.TestCase):
+    """Before check 1 and after the rule on member names, a transcript with
+    a §5.1 body outside the form AIP §5.1.1 and §5.1.2 define is REJECT
+    [PARSE_ERROR]: a body that is not a JSON object, a member its section
+    gives it that is missing or is not a JSON string, null included, and a
+    challenge issuedAt or expiresAt that is not an RFC 3339 date-time. The
+    object test runs over the challenge body, then the response body; then
+    the member test over the two in the same order, each body's members in
+    the order its section writes them; then the date-time test over the
+    challenge's issuedAt, then its expiresAt. The response's timestamps are
+    not tested for the date-time form. A challengeResponse that writes no
+    challenge or no response is a fixture error. The cases are built from
+    the valid fixture. ../go/verify_test.go builds the same cases and
+    expects the same lines."""
+
+    def setUp(self) -> None:
+        self.text = VALID.read_text(encoding="utf-8")
+
+    def assert_parse_error(self, edit: Callable[[dict], object], reason: str) -> None:
+        """A copy of the valid fixture edited by edit, expecting REJECT
+        [PARSE_ERROR], passes with the reason."""
+
+        def expect(d: dict) -> None:
+            edit(d)
+            d["expected"] = {"verifyResult": "REJECT", "rejectCategory": "PARSE_ERROR"}
+
+        path, code, out, err = run_text(edited(self.text, expect))
+        self.assertEqual(out, pass_block(path, "PARSE_ERROR", reason))
+        self.assertEqual((code, err), (0, ""))
+
+    def test_body_that_is_not_an_object_is_rejected(self) -> None:
+        for body, _ in BODY_MEMBERS:
+            for value, kind in (*NOT_STRINGS[:4], ("{}", "a string")):
+                with self.subTest(body=body, kind=kind):
+                    self.assert_parse_error(
+                        lambda d: d["challengeResponse"].update({body: value}), f"{body} is {kind}, not a JSON object"
+                    )
+        with self.subTest("neither body is an object: the challenge body is tested first"):
+            self.assert_parse_error(
+                lambda d: d["challengeResponse"].update(challenge=[], response=7),
+                "challenge is an array, not a JSON object",
+            )
+
+    def test_member_missing_or_not_a_string_is_rejected(self) -> None:
+        for body, members in BODY_MEMBERS:
+            for member in members:
+                with self.subTest(body=body, member=member, value="missing"):
+                    self.assert_parse_error(
+                        lambda d: d["challengeResponse"][body].pop(member), f"{body}.{member} is missing"
+                    )
+                for value, kind in NOT_STRINGS:
+                    with self.subTest(body=body, member=member, value=kind):
+                        self.assert_parse_error(
+                            lambda d: d["challengeResponse"][body].update({member: value}),
+                            f"{body}.{member} is {kind}, not a JSON string",
+                        )
+
+    def test_challenge_timestamp_that_is_not_a_date_time_is_rejected(self) -> None:
+        # (member, value, the reason after the member)
+        cases = (
+            ("issuedAt", "2026-05-27 23:58:00Z", '"2026-05-27 23:58:00Z" ' + FORM.format("").strip()),
+            ("expiresAt", "2026-05-28T00:03:00", '"2026-05-28T00:03:00" has no UTC offset'),
+            ("issuedAt", "2026-05-27t23:58:00z", '"2026-05-27t23:58:00z" ' + FORM.format("").strip()),
+            ("expiresAt", "2026-05-28T00:03:60Z", 'the second of "2026-05-28T00:03:60Z" is out of range'),
+            ("issuedAt", "2026-02-30T00:00:00Z", 'the day of "2026-02-30T00:00:00Z" is out of range'),
+            ("expiresAt", "", '"" ' + FORM.format("").strip()),
+            ("issuedAt", "caf\u00e9 \"now\"", '"caf\\u00e9 \\"now\\"" ' + FORM.format("").strip()),
+            (
+                "issuedAt",
+                "0000-01-01T00:00:00+00:01",
+                '"0000-01-01T00:00:00+00:01" names an instant outside the years 0000 to 9999 in UTC',
+            ),
+            (
+                "expiresAt",
+                "9999-12-31T23:59:00-00:01",
+                '"9999-12-31T23:59:00-00:01" names an instant outside the years 0000 to 9999 in UTC',
+            ),
+        )
+        for member, value, problem in cases:
+            reason = f"challenge.{member} is not an RFC 3339 date-time: {problem}"
+
+            def edit(d: dict, sign: bool) -> None:
+                for body in d["challengeResponse"].values():
+                    body[member] = value
+                if sign:
+                    sign_as_written(d)
+
+            with self.subTest(member=member, value=value, signature="shipped"):
+                self.assert_parse_error(lambda d: edit(d, False), reason)
+            with self.subTest(member=member, value=value, signature="over the value as written"):
+                self.assert_parse_error(lambda d: edit(d, True), reason)
+
+    def test_first_defect_decides(self) -> None:
+        def cr(d: dict) -> dict:
+            return d["challengeResponse"]
+
+        # (name, edit, reason)
+        cases = (
+            (
+                "a response that is not an object and a challenge member missing: the object test runs first",
+                lambda d: (cr(d)["challenge"].pop("nonce"), cr(d).update(response=[])),
+                "response is an array, not a JSON object",
+            ),
+            (
+                "a member missing in each body: the challenge body is tested first",
+                lambda d: (cr(d)["challenge"].pop("issuerDid"), cr(d)["response"].pop("agentDid")),
+                "challenge.issuerDid is missing",
+            ),
+            (
+                "two members of a body: the first in the order the section writes them",
+                lambda d: (cr(d)["response"].update(algorithm=None), cr(d)["response"].pop("signature")),
+                "response.signature is missing",
+            ),
+            (
+                "a challenge issuedAt that is not a date-time and a response member missing: the member test runs first",
+                lambda d: (cr(d)["challenge"].update(issuedAt="tomorrow"), cr(d)["response"].pop("algorithm")),
+                "response.algorithm is missing",
+            ),
+            (
+                "neither challenge timestamp is a date-time: issuedAt is tested first",
+                lambda d: cr(d)["challenge"].update(expiresAt="2026-05-28", issuedAt="2026-05-27"),
+                'challenge.issuedAt is not an RFC 3339 date-time: "2026-05-27" has no UTC offset',
+            ),
+            (
+                "an undefined challenge member and a response that is not an object: the member-name rule runs first",
+                lambda d: (cr(d)["challenge"].update(Nonce="x"), cr(d).update(response=[])),
+                member_name_reason("challenge", "undefined", '"Nonce"'),
+            ),
+            (
+                "before check 3 reads a clock that is not a date-time",
+                lambda d: (d["verifierState"].update(clockRfc3339="not-a-time"), cr(d)["response"].pop("keyId")),
+                "response.keyId is missing",
+            ),
+        )
+        for name, edit, reason in cases:
+            with self.subTest(name):
+                self.assert_parse_error(edit, reason)
+
+    def test_response_timestamps_are_not_tested_for_the_date_time_form(self) -> None:
+        def expect(edit: Callable[[dict], object], expected: dict) -> str:
+            def apply(d: dict) -> None:
+                edit(d)
+                d["expected"] = expected
+
+            return edited(self.text, apply)
+
+        path, code, out, err = run_text(
+            expect(lambda d: d["challengeResponse"]["response"].update(signedAt="tomorrow"), {"verifyResult": "ACCEPT"})
+        )
+        note = 'signature: ed25519=true (verified against agentDid "did:opena2a:agent:agent_conformance_test_001" bound key)'
+        self.assertEqual((out, code, err), (pass_block(path, "", note), 0, ""))
+        for member, signed in (("issuedAt", "2026-05-27T23:58:00Z"), ("expiresAt", "2026-05-28T00:03:00Z")):
+            with self.subTest(member=member):
+                path, code, out, err = run_text(
+                    expect(
+                        lambda d: d["challengeResponse"]["response"].update({member: "tomorrow"}),
+                        {"verifyResult": "REJECT", "rejectCategory": "SIGNATURE_INVALID"},
+                    )
+                )
+                self.assertEqual(out, pass_block(path, "SIGNATURE_INVALID", echo_mismatch(member, "tomorrow", signed)))
+                self.assertEqual((code, err), (0, ""))
+
+    def test_challenge_response_without_a_body_is_a_fixture_error(self) -> None:
+        # (name, edit, the member the line names)
+        cases = (
+            ("no challenge", lambda d: d["challengeResponse"].pop("challenge"), "challenge"),
+            ("no response", lambda d: d["challengeResponse"].pop("response"), "response"),
+            ("neither", lambda d: d.update(challengeResponse={}), "challenge"),
+            (
+                "no challenge and a response that is not an object",
+                lambda d: d.update(challengeResponse={"response": []}),
+                "challenge",
+            ),
+        )
+        for name, edit, member in cases:
+            with self.subTest(name):
+                path, code, out, err = run_text(edited(self.text, edit))
+                self.assertEqual(out, fail_block(path, f"fixture error: challengeResponse.{member}: missing"))
+                self.assertEqual((code, err), (1, ""))
+
+    def test_body_members_are_the_schema_required_members(self) -> None:
+        """The members the form rule requires of each §5.1 body are the
+        required members of its vendored AIP schema, in the schema's
+        order."""
+        self.assertEqual(verify._PROTOCOL_MESSAGE_BODIES, BODY_MEMBERS)
+        schemas = FIXTURES.parent / "schemas" / "vendor" / "agent-identity-protocol"
+        for name, members in verify._PROTOCOL_MESSAGE_BODIES:
+            with self.subTest(body=name):
+                schema = json.loads((schemas / f"{name}-body-v1.schema.json").read_text(encoding="utf-8"))
+                self.assertEqual(list(members), schema["required"])
 
 
 class VerifierStateArrayMemberTest(unittest.TestCase):
