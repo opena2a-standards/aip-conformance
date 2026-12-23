@@ -24,6 +24,14 @@
 // or §5.1.2 does not give that body, is REJECT [PARSE_ERROR]
 // (memberNameDefect).
 //
+// A fixture file holding bytes that are not UTF-8, or a string value holding
+// an unpaired surrogate escape such as \ud800, is not Unicode text and fails
+// to load, whatever the member. The line names the first one by its byte
+// offset in the file, counted from 0, as the Python verifier prints it:
+//
+//	parse error: invalid UTF-8 at byte offset 1923
+//	parse error: unpaired surrogate escape \ud800 at byte offset 1923
+//
 // A challengeResponse fixture whose verifierState is missing or is not an
 // object, a fixture of another fixtureType whose verifierState is neither an
 // object nor null, and a fixture of any fixtureType whose verifierState is an
@@ -88,6 +96,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	aipconformance "github.com/opena2a-standards/aip-conformance"
 )
@@ -205,7 +216,77 @@ type Fixture struct {
 // fixture. The Python verifier's _PROTOCOL_MESSAGES holds the same paths.
 var protocolMessages = [][]string{{"challengeResponse", "challenge"}, {"challengeResponse", "response"}}
 
-// parseFixture decodes a fixture file. A JSON object outside the two §5.1
+// invalidUTF8 returns the byte offset in b of the first byte that does not
+// begin a well-formed UTF-8 sequence, and whether there is one.
+func invalidUTF8(b []byte) (int, bool) {
+	for i := 0; i < len(b); {
+		r, size := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && size == 1 {
+			return i, true
+		}
+		i += size
+	}
+	return 0, false
+}
+
+// unpairedSurrogate returns the first unpaired surrogate escape in a string
+// value of the valid JSON text b, as written, its byte offset in b, and
+// whether there is one. A high surrogate escape directly followed by a low
+// one is a pair. An escape in a member name is not returned: the member-name
+// rules read it as U+FFFD in both verifiers (repeatedMember,
+// memberNameDefect). The Python verifier's _unpaired_surrogate returns the
+// same escape.
+func unpairedSurrogate(b []byte) (string, int, bool) {
+	for i := 0; i < len(b); i++ {
+		if b[i] != '"' {
+			continue
+		}
+		first := -1 // the first unpaired escape of this string
+		for i++; b[i] != '"'; {
+			if b[i] != '\\' {
+				i++
+				continue
+			}
+			r := surrogateEscape(b[i:])
+			switch {
+			case r < 0:
+				i += 2 // past the \ and the character it escapes
+			case utf16.DecodeRune(r, surrogateEscape(b[i+6:])) != unicode.ReplacementChar:
+				i += 12
+			default:
+				if first < 0 {
+					first = i
+				}
+				i += 6
+			}
+		}
+		if first < 0 {
+			continue
+		}
+		if rest := bytes.TrimLeft(b[i+1:], " \t\r\n"); len(rest) == 0 || rest[0] != ':' {
+			return string(b[first : first+6]), first, true
+		}
+	}
+	return "", 0, false
+}
+
+// surrogateEscape returns the surrogate that the \u escape at the start of b
+// writes, or -1 when b does not start with an escape of a surrogate.
+func surrogateEscape(b []byte) rune {
+	if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+		return -1
+	}
+	u, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+	if err != nil || !utf16.IsSurrogate(rune(u)) {
+		return -1
+	}
+	return rune(u)
+}
+
+// parseFixture decodes a fixture file. A file that is not UTF-8, and a string
+// value that holds an unpaired surrogate escape, is a load error:
+// encoding/json would decode each to U+FFFD, so that two values written
+// differently compare equal. A JSON object outside the two §5.1
 // bodies that writes one member name twice is a load error: the verifier
 // state, expected outcome or body it carries has no single reading, and
 // encoding/json would decode both copies into one struct, keeping a member
@@ -228,7 +309,13 @@ var protocolMessages = [][]string{{"challengeResponse", "challenge"}, {"challeng
 // repeated name, and that error would hide the REJECT [PARSE_ERROR] result.
 func parseFixture(b []byte) (Fixture, error) {
 	var f Fixture
+	if offset, ok := invalidUTF8(b); ok {
+		return f, fmt.Errorf("invalid UTF-8 at byte offset %d", offset)
+	}
 	if json.Valid(b) {
+		if escape, offset, ok := unpairedSurrogate(b); ok {
+			return f, fmt.Errorf("unpaired surrogate escape %s at byte offset %d", escape, offset)
+		}
 		if member, ok := repeatedMember("", b, protocolMessages); ok {
 			return f, fmt.Errorf("%s: duplicate member name", strconv.QuoteToASCII(member))
 		}

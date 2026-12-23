@@ -118,6 +118,21 @@ both print:
 | `trustedIssuers` set to `["did:opena2a:authority:opena2a.org", 5]` | `fixture error: verifierState.trustedIssuers[1]: a number, not a string` |
 | `trustedIssuers` set to `["", "did:opena2a:authority:opena2a.org"]` | `fixture error: verifierState.trustedIssuers[0]: an empty string` |
 
+Both also refuse to load a fixture file that is not valid Unicode text: one
+holding bytes that are not UTF-8, or a string value, in any member, holding
+an unpaired surrogate escape. The line gives the byte offset in the file,
+counted from 0, of the first one. An unpaired surrogate escape in a member
+name is read as U+FFFD by the member-name rules instead. No file here pins
+this rule, so that every file in the repository stays valid text; each
+verifier's unit tests build the cases when they run. Both print, with the
+offset of the case for `N`:
+
+| Edit | Line both verifiers print |
+|---|---|
+| a signed field holding `\ud800` | `parse error: unpaired surrogate escape \ud800 at byte offset N` |
+| `challenge.challenge` holding `\ud800` and `response.challenge` holding `\udbff` | `parse error: unpaired surrogate escape \ud800 at byte offset N` |
+| a string holding the byte `0xFF` | `parse error: invalid UTF-8 at byte offset N` |
+
 The `trust-score-measured-at-included-weight-0.50` fixture writes no
 `verifierState`. With a `verifierState` member of `0` added, both print
 `fixture error: verifierState: a number, not an object`; with one of `null`

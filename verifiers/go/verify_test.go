@@ -1299,6 +1299,83 @@ func TestNonASCIIFieldGetsThePythonVerdict(t *testing.T) {
 	}
 }
 
+// TestFixtureThatIsNotUnicodeIsALoadError: a fixture file holding bytes that
+// are not UTF-8, or a string value holding an unpaired surrogate escape, fails
+// to load with a line giving the byte offset of the first one. A surrogate
+// pair and an escaped backslash before ud800 load. The cases are built from
+// the valid fixture at run time, so no file in the repository holds bytes that
+// are not UTF-8. ../python/test_verify.py builds the same cases and expects
+// the same lines.
+func TestFixtureThatIsNotUnicodeIsALoadError(t *testing.T) {
+	raw, err := fs.ReadFile(aipconformance.Fixtures, embeddedFixtureDir+"/challenge-response-valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(raw)
+	// set returns text with the string value of the nth member name, counted
+	// from 0, written as value between its quotes.
+	set := func(text, name string, n int, value string) string {
+		key := strconv.Quote(name) + ": \""
+		parts := strings.SplitN(text, key, n+2)
+		if len(parts) != n+2 {
+			t.Fatalf("the fixture writes %s fewer than %d times", key, n+1)
+		}
+		_, rest, _ := strings.Cut(parts[n+1], "\"")
+		return strings.Join(parts[:n+1], key) + key + value + "\"" + rest
+	}
+	// both sets the member name in the challenge body and in the response body.
+	both := func(name, challenge, response string) string {
+		return set(set(doc, name, 0, challenge), name, 1, response)
+	}
+	const surrogate, notUTF8 = "unpaired surrogate escape ", "invalid UTF-8"
+	refused := []struct{ name, doc, problem, at string }{
+		{"an unpaired surrogate in a signed field", both("nonce", `a\ud800`, `a\ud800`), surrogate + `\ud800`, `\ud800`},
+		{"two different unpaired surrogates in the two challenge members", both("challenge", `\ud800`, `\udbff`), surrogate + `\ud800`, `\ud800`},
+		{"bytes that are not UTF-8 in a signed field", both("nonce", "a\xff", "a\xff"), notUTF8, "\xff"},
+		{"an unpaired surrogate in response.challenge alone", set(doc, "challenge", 1, `\uDFFF`), surrogate + `\uDFFF`, `\uDFFF`},
+		{"a high surrogate before a pair", set(doc, "nonce", 0, `\udbff\ud800\udf48`), surrogate + `\udbff`, `\udbff`},
+		{"a low surrogate after a pair", set(doc, "nonce", 0, `\ud800\udf48\udf49`), surrogate + `\udf49`, `\udf49`},
+		{"a high surrogate before another escape", set(doc, "nonce", 0, `\ud801\u0041`), surrogate + `\ud801`, `\ud801`},
+		{"an unpaired surrogate after characters outside ASCII", set(doc, "description", 0, `挑戦\ud800`), surrogate + `\ud800`, `\ud800`},
+		{"an unpaired surrogate after carriage returns", strings.ReplaceAll(set(doc, "nonce", 0, `\ud800`), "\n", "\r\n"), surrogate + `\ud800`, `\ud800`},
+		{"an unpaired surrogate in a member no check reads", appendMember(t, doc, `"note": [{"a": "\ud800"}]`), surrogate + `\ud800`, `\ud800`},
+		{"an unpaired surrogate in a name before one in a value", appendMember(t, doc, `"\ud800" : "\udbff"`), surrogate + `\udbff`, `\udbff`},
+		{"an unpaired surrogate and a repeated member name", appendMember(t, doc, `"a": 1, "a": "\ud800"`), surrogate + `\ud800`, `\ud800`},
+		{"a surrogate encoded as three bytes", set(doc, "nonce", 0, "\xed\xa0\x80"), notUTF8, "\xed"},
+		{"a UTF-8 sequence cut short", set(doc, "nonce", 0, "挑\xe6\x88"), notUTF8, "\xe6\x88\""},
+		{"bytes that are not UTF-8 in a member name", appendMember(t, doc, "\"\xff\": 1"), notUTF8, "\xff"},
+		{"bytes that are not UTF-8 after an unpaired surrogate", both("nonce", `\ud800`, "\xff"), notUTF8, "\xff"},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			offset := strings.Index(tc.doc, tc.at)
+			if offset < 0 {
+				t.Fatalf("the file does not hold %q", tc.at)
+			}
+			path, code, out := runText(t, tc.doc)
+			if want := failBlock(path, fmt.Sprintf("parse error: %s at byte offset %d", tc.problem, offset)); code != 1 || out != want {
+				t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, out, want)
+			}
+		})
+	}
+
+	loads := []struct{ name, doc string }{
+		{"a surrogate pair", set(doc, "description", 0, `\ud800\udf48`)},
+		{"an escaped backslash before ud800", set(doc, "description", 0, `\\ud800`)},
+		{"U+FFFD as written and as an escape", set(doc, "description", 0, "\uFFFD\\ufffd")},
+		{"an unpaired surrogate in a member name", appendMember(t, doc, `"\ud800" : "a"`)},
+	}
+	for _, tc := range loads {
+		t.Run(tc.name, func(t *testing.T) {
+			path, code, out := runText(t, tc.doc)
+			want := passBlock(path, "", "signature: ed25519=true (verified against agentDid \"did:opena2a:agent:agent_conformance_test_001\" bound key)")
+			if code != 0 || out != want {
+				t.Errorf("exit %d, stdout:\n%s\nwant exit 0, stdout:\n%s", code, out, want)
+			}
+		})
+	}
+}
+
 // TestRepeatedChallengeResponseMemberIsALoadError: challengeResponse is
 // fixture format around the two §5.1 bodies, so a member it writes twice
 // fails the fixture to load with the line of the other repeated members, and

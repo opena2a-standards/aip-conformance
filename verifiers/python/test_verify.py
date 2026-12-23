@@ -20,7 +20,8 @@ response echoes must equal it, the bound-key and nonce checks read its
 agentDid and nonce, and the trusted-issuer check runs fifth. A signed field
 holding a character outside ASCII goes into the signed payload as its UTF-8
 bytes, as in the Go verifier, and a fixture file is read as UTF-8 under the
-C locale. A fixture whose fixtureType is missing, null, "" or "otherType"
+C locale. A fixture file that is not UTF-8, or that holds an unpaired
+surrogate escape in a string value, fails to load. A fixture whose fixtureType is missing, null, "" or "otherType"
 prints the SKIP line the Go verifier prints, with an empty fixtureType for
 the first three. Before check 1, a §5.1 body in which an object writes one
 member name twice, or which has a member its section does not give it, is
@@ -1143,6 +1144,131 @@ class NonAsciiFieldTest(unittest.TestCase):
         line = 'signature: ed25519=true (verified against agentDid "did:web:example.org:agents:caf\\u00e9" bound key)'
         self.assertEqual(run.stdout, pass_block(path, "", line))
         self.assertEqual((run.returncode, run.stderr), (0, ""))
+
+
+class FixtureThatIsNotUnicodeTest(unittest.TestCase):
+    """A fixture file holding bytes that are not UTF-8, or a string value
+    holding an unpaired surrogate escape, fails to load with a line giving
+    the byte offset of the first one. A surrogate pair and an escaped
+    backslash before ud800 load. The cases are built from the valid fixture
+    at run time, so no file in the repository holds bytes that are not UTF-8.
+    ../go/verify_test.go builds the same cases and expects the same lines."""
+
+    def setUp(self) -> None:
+        self.raw = VALID.read_bytes()
+
+    def set(self, raw: bytes, name: str, n: int, value: bytes) -> bytes:
+        """raw with the string value of the nth member name, counted from 0,
+        written as value between its quotes."""
+        key = json.dumps(name).encode("utf-8") + b': "'
+        parts = raw.split(key, n + 1)
+        self.assertEqual(len(parts), n + 2, f"the fixture writes {key!r} fewer than {n + 1} times")
+        rest = parts[n + 1].split(b'"', 1)[1]
+        return key.join(parts[: n + 1]) + key + value + b'"' + rest
+
+    def both(self, name: str, challenge: bytes, response: bytes) -> bytes:
+        """The valid fixture with the member name set in the challenge body
+        and in the response body."""
+        return self.set(self.set(self.raw, name, 0, challenge), name, 1, response)
+
+    def append(self, member: bytes) -> bytes:
+        """The valid fixture with member as the last of its top-level object."""
+        return append_member(self.raw.decode("utf-8"), "MEMBER").encode("utf-8").replace(b"MEMBER", member)
+
+    def run_bytes(self, raw: bytes) -> tuple[Path, int, str, str]:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "fixture.json"
+            path.write_bytes(raw)
+            return (path, *run_main(path))
+
+    def test_text_that_is_not_unicode_is_a_load_error(self) -> None:
+        surrogate, not_utf8 = "unpaired surrogate escape ", "invalid UTF-8"
+        for name, raw, problem, at in (
+            (
+                "an unpaired surrogate in a signed field",
+                self.both("nonce", rb"a\ud800", rb"a\ud800"), surrogate + r"\ud800", rb"\ud800",
+            ),
+            (
+                "two different unpaired surrogates in the two challenge members",
+                self.both("challenge", rb"\ud800", rb"\udbff"), surrogate + r"\ud800", rb"\ud800",
+            ),
+            (
+                "bytes that are not UTF-8 in a signed field",
+                self.both("nonce", b"a\xff", b"a\xff"), not_utf8, b"\xff",
+            ),
+            (
+                "an unpaired surrogate in response.challenge alone",
+                self.set(self.raw, "challenge", 1, rb"\uDFFF"), surrogate + r"\uDFFF", rb"\uDFFF",
+            ),
+            (
+                "a high surrogate before a pair",
+                self.set(self.raw, "nonce", 0, rb"\udbff\ud800\udf48"), surrogate + r"\udbff", rb"\udbff",
+            ),
+            (
+                "a low surrogate after a pair",
+                self.set(self.raw, "nonce", 0, rb"\ud800\udf48\udf49"), surrogate + r"\udf49", rb"\udf49",
+            ),
+            (
+                "a high surrogate before another escape",
+                self.set(self.raw, "nonce", 0, rb"\ud801\u0041"), surrogate + r"\ud801", rb"\ud801",
+            ),
+            (
+                "an unpaired surrogate after characters outside ASCII",
+                self.set(self.raw, "description", 0, r"挑戦\ud800".encode("utf-8")), surrogate + r"\ud800", rb"\ud800",
+            ),
+            (
+                "an unpaired surrogate after carriage returns",
+                self.set(self.raw, "nonce", 0, rb"\ud800").replace(b"\n", b"\r\n"), surrogate + r"\ud800", rb"\ud800",
+            ),
+            (
+                "an unpaired surrogate in a member no check reads",
+                self.append(rb'"note": [{"a": "\ud800"}]'), surrogate + r"\ud800", rb"\ud800",
+            ),
+            (
+                "an unpaired surrogate in a name before one in a value",
+                self.append(rb'"\ud800" : "\udbff"'), surrogate + r"\udbff", rb"\udbff",
+            ),
+            (
+                "an unpaired surrogate and a repeated member name",
+                self.append(rb'"a": 1, "a": "\ud800"'), surrogate + r"\ud800", rb"\ud800",
+            ),
+            (
+                "a surrogate encoded as three bytes",
+                self.set(self.raw, "nonce", 0, b"\xed\xa0\x80"), not_utf8, b"\xed",
+            ),
+            (
+                "a UTF-8 sequence cut short",
+                self.set(self.raw, "nonce", 0, "挑".encode("utf-8") + b"\xe6\x88"), not_utf8, b'\xe6\x88"',
+            ),
+            (
+                "bytes that are not UTF-8 in a member name",
+                self.append(b'"\xff": 1'), not_utf8, b"\xff",
+            ),
+            (
+                "bytes that are not UTF-8 after an unpaired surrogate",
+                self.both("nonce", rb"\ud800", b"\xff"), not_utf8, b"\xff",
+            ),
+        ):
+            with self.subTest(name):
+                path, code, out, err = self.run_bytes(raw)
+                self.assertEqual(out, fail_block(path, f"parse error: {problem} at byte offset {raw.index(at)}"))
+                self.assertEqual((code, err), (1, ""))
+
+    def test_unicode_text_loads(self) -> None:
+        line = f'signature: ed25519=true (verified against agentDid "{VALID_AGENT_DID}" bound key)'
+        for name, raw in (
+            ("a surrogate pair", self.set(self.raw, "description", 0, rb"\ud800\udf48")),
+            ("an escaped backslash before ud800", self.set(self.raw, "description", 0, rb"\\ud800")),
+            (
+                "U+FFFD as written and as an escape",
+                self.set(self.raw, "description", 0, chr(0xFFFD).encode("utf-8") + rb"\ufffd"),
+            ),
+            ("an unpaired surrogate in a member name", self.append(rb'"\ud800" : "a"')),
+        ):
+            with self.subTest(name):
+                path, code, out, err = self.run_bytes(raw)
+                self.assertEqual(out, pass_block(path, "", line))
+                self.assertEqual((code, err), (0, ""))
 
 
 class RepeatedChallengeResponseMemberTest(unittest.TestCase):
