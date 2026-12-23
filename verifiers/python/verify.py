@@ -50,8 +50,9 @@ goes on to the next fixture and prints the summary line.
 
 Any other fixture whose fixtureType is neither challengeResponse nor
 trustScoreComposition prints a SKIP block, which counts as a pass. Its line
-writes a missing or null fixtureType as the empty string, as the Go
-verifier's encoding/json reads it into a string, so both verifiers print
+writes a fixtureType that is missing, null or any other value that is not a
+string as the empty string, as the Go verifier's FixtureType reads it, so
+both verifiers print
 
     SKIP  <path>
            fixtureType= (this verifier handles challengeResponse and trustScoreComposition)
@@ -197,9 +198,9 @@ _ECHOED_FIELDS = ("challenge", "agentDid", "nonce", "issuedAt", "expiresAt")
 
 
 def _string_member(body: Any, name: str) -> Any:
-    """The member name of a §5.1 body, or of the fixture's top-level object,
-    as the Go verifier's encoding/json reads it into a string field: a
-    missing member and null read as the empty string."""
+    """The member name of a §5.1 body, or of expected.composition, as the Go
+    verifier's encoding/json reads it into a string field: a missing member
+    and null read as the empty string."""
     value = body.get(name)
     return "" if value is None else value
 
@@ -883,10 +884,13 @@ def run_fixture(path: Path) -> bool:
 def _check_fixture(path: Path, f: dict) -> bool:
     """run_fixture's checks of the loaded fixture f."""
     _check_verifier_state(f)
-    if f.get("fixtureType") == "trustScoreComposition":
+    fixture_type = f.get("fixtureType")
+    if not isinstance(fixture_type, str):
+        fixture_type = ""
+    if fixture_type == "trustScoreComposition":
         return run_composition(path, f)
-    if f.get("fixtureType") != "challengeResponse":
-        print(f"SKIP  {path}\n       fixtureType={_string_member(f, 'fixtureType')} (this verifier handles challengeResponse and trustScoreComposition)")
+    if fixture_type != "challengeResponse":
+        print(f"SKIP  {path}\n       fixtureType={fixture_type} (this verifier handles challengeResponse and trustScoreComposition)")
         return True
 
     if not f.get("challengeResponse"):

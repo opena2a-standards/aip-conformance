@@ -175,11 +175,25 @@ type ChallengeResponse struct {
 	Response  ResponseBody  `json:"response"`
 }
 
+// FixtureType is a fixture's top-level fixtureType. A value that is not a
+// string, such as 5, true or [], reads as the empty string, as a missing or
+// null one does, so the fixture is skipped, as the Python verifier skips it.
+type FixtureType string
+
+// UnmarshalJSON reads the JSON value b into t.
+func (t *FixtureType) UnmarshalJSON(b []byte) error {
+	*t = ""
+	if jsonType(b) != "a string" {
+		return nil
+	}
+	return json.Unmarshal(b, (*string)(t))
+}
+
 type Fixture struct {
 	Schema            string             `json:"$schema"`
 	Name              string             `json:"name"`
 	Description       string             `json:"description"`
-	FixtureType       string             `json:"fixtureType"`
+	FixtureType       FixtureType        `json:"fixtureType"`
 	VerifierState     VerifierState      `json:"verifierState"`
 	Expected          ExpectedOutcome    `json:"expected"`
 	ChallengeResponse *ChallengeResponse `json:"challengeResponse,omitempty"`

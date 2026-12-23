@@ -20,9 +20,9 @@ response echoes must equal it, the bound-key and nonce checks read its
 agentDid and nonce, and the trusted-issuer check runs fifth. A signed field
 holding a character outside ASCII goes into the signed payload as its UTF-8
 bytes, as in the Go verifier, and a fixture file is read as UTF-8 under the
-C locale. A fixture whose fixtureType is missing, null, "" or "otherType"
-prints the SKIP line the Go verifier prints, with an empty fixtureType for
-the first three. Before check 1, a §5.1 body in which an object writes one
+C locale. A fixture whose fixtureType is missing, null, not a string, "" or
+"otherType" prints the SKIP line the Go verifier prints, with an empty
+fixtureType for all but the last. Before check 1, a §5.1 body in which an object writes one
 member name twice, or which has a member its section does not give it, is
 REJECT [PARSE_ERROR] with the line the Go verifier prints. A
 trustScoreComposition fixture whose expected.composition contradicts its
@@ -2192,10 +2192,10 @@ class VerifierStateObjectTest(unittest.TestCase):
 class SkipLineTest(unittest.TestCase):
     """A fixture whose fixtureType is neither challengeResponse nor
     trustScoreComposition is skipped, which counts as a pass, with one line
-    that writes the fixtureType as the Go verifier's encoding/json reads it
-    into a string: a fixture with no fixtureType member, one whose
-    fixtureType is null and one that writes FixtureType in its place each
-    print the empty string, as does fixtureType "", and fixtureType
+    that writes the fixtureType as the Go verifier's FixtureType reads it: a
+    fixture with no fixtureType member, one whose fixtureType is null or
+    another value that is not a string and one that writes FixtureType in its
+    place each print the empty string, as does fixtureType "", and fixtureType
     "otherType" prints otherType. The cases are built from the valid
     fixture. ../go/verify_test.go builds the same cases and expects the same
     lines."""
@@ -2206,6 +2206,16 @@ class SkipLineTest(unittest.TestCase):
         cases = [
             ("no fixtureType", edited(text, lambda d: d.pop("fixtureType")), ""),
             ("fixtureType null", edited(text, lambda d: d.update(fixtureType=None)), ""),
+            ("fixtureType 5", edited(text, lambda d: d.update(fixtureType=5)), ""),
+            ("fixtureType true", edited(text, lambda d: d.update(fixtureType=True)), ""),
+            ("fixtureType false", edited(text, lambda d: d.update(fixtureType=False)), ""),
+            ("fixtureType []", edited(text, lambda d: d.update(fixtureType=[])), ""),
+            (
+                'fixtureType ["challengeResponse"]',
+                edited(text, lambda d: d.update(fixtureType=["challengeResponse"])),
+                "",
+            ),
+            ("fixtureType {}", edited(text, lambda d: d.update(fixtureType={})), ""),
             (
                 "FixtureType in place of fixtureType",
                 text.replace(member, '"FixtureType"' + member.removeprefix('"fixtureType"')),

@@ -2146,10 +2146,10 @@ func TestVerifierStateOfAnotherFixtureTypeThatIsNotAnObjectOrNullIsAFixtureError
 
 // TestSkipLineWritesTheFixtureTypeAsDecoded: a fixture whose fixtureType is
 // neither challengeResponse nor trustScoreComposition is skipped, which
-// counts as a pass, with one line that writes the fixtureType as
-// encoding/json decodes it into a string: a fixture with no fixtureType
-// member, one whose fixtureType is null and one that writes FixtureType in
-// its place each print the empty string, as does fixtureType "", and
+// counts as a pass, with one line that writes the fixtureType as FixtureType
+// decodes it: a fixture with no fixtureType member, one whose fixtureType is
+// null or another value that is not a string and one that writes FixtureType
+// in its place each print the empty string, as does fixtureType "", and
 // fixtureType "otherType" prints otherType. The cases are built from the
 // valid fixture. ../python/test_verify.py builds the same cases and expects
 // the same lines.
@@ -2172,6 +2172,12 @@ func TestSkipLineWritesTheFixtureTypeAsDecoded(t *testing.T) {
 	cases := []struct{ name, doc, fixtureType string }{
 		{"no fixtureType", without, ""},
 		{"fixtureType null", withType("null"), ""},
+		{"fixtureType 5", withType("5"), ""},
+		{"fixtureType true", withType("true"), ""},
+		{"fixtureType false", withType("false"), ""},
+		{"fixtureType []", withType("[]"), ""},
+		{`fixtureType ["challengeResponse"]`, withType(`["challengeResponse"]`), ""},
+		{"fixtureType {}", withType("{}"), ""},
 		{"FixtureType in place of fixtureType",
 			strings.Replace(doc, member, `"FixtureType"`+strings.TrimPrefix(member, `"fixtureType"`), 1), ""},
 		{`fixtureType ""`, withType(`""`), ""},
