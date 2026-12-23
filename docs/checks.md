@@ -132,7 +132,10 @@ state a verifier must reach: `expected.verifyResult` is `MEASURED` or
 verifiers compose the inputs under §6.1: exclusion of no-data factors,
 proportional redistribution, the neutral-imputed ceiling, and the
 unscored state when the included weight is below 0.50 (the section is the
-one home of that threshold). Scores compare at four decimals.
+one home of that threshold). Scores compare at four decimals. A fixture
+whose `scoreStatus` is not `measured` for `MEASURED` or `unscored` for
+`UNSCORED`, or that pins an `unscoredReason` for `MEASURED`, fails on both
+verifiers.
 
 | Fixture | includedWeight | Expected |
 |---|---|---|

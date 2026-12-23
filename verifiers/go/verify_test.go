@@ -2188,6 +2188,57 @@ func TestSkipLineWritesTheFixtureTypeAsDecoded(t *testing.T) {
 	}
 }
 
+// TestExpectedCompositionThatContradictsTheVerdictFails: a
+// trustScoreComposition fixture whose expected.composition contradicts the
+// verdict fails, although its verifyResult, score and includedWeight match: a
+// scoreStatus other than measured for MEASURED or unscored for UNSCORED, a
+// missing or null one included, and an unscoredReason on a MEASURED fixture.
+// The cases are built from the measured fixture at the threshold and the
+// unscored fixture. ../python/test_verify.py builds the same cases and
+// expects the same lines.
+func TestExpectedCompositionThatContradictsTheVerdictFails(t *testing.T) {
+	const measuredStatus, unscoredStatus = `"scoreStatus": "measured"`, `"scoreStatus": "unscored"`
+	// edit is the shipped fixture name with its one occurrence of old
+	// replaced by new.
+	edit := func(name, old, new string) string {
+		raw, err := fs.ReadFile(aipconformance.Fixtures, embeddedFixtureDir+"/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(raw), old); n != 1 {
+			t.Fatalf("%s writes %s %d times, want once", name, old, n)
+		}
+		return strings.Replace(string(raw), old, new, 1)
+	}
+	const measured, unscored = "trust-score-measured-at-included-weight-0.50.json", "trust-score-unscored-zero-event-agent.json"
+	const measuredObserved = "MEASURED[score=0.6600 includedWeight=0.5000]"
+	const unscoredObserved = "UNSCORED[score=null unscoredReason=insufficient_data includedWeight=0.3000]"
+
+	cases := []struct{ name, doc, expected, observed string }{
+		{"measured fixture with scoreStatus unscored", edit(measured, measuredStatus, unscoredStatus),
+			"MEASURED [scoreStatus=unscored score=0.6600 includedWeight=0.5000]", measuredObserved},
+		{"measured fixture with scoreStatus MEASURED", edit(measured, measuredStatus, `"scoreStatus": "MEASURED"`),
+			"MEASURED [scoreStatus=MEASURED score=0.6600 includedWeight=0.5000]", measuredObserved},
+		{"measured fixture with scoreStatus null", edit(measured, measuredStatus, `"scoreStatus": null`),
+			"MEASURED [scoreStatus= score=0.6600 includedWeight=0.5000]", measuredObserved},
+		{"measured fixture with no scoreStatus", edit(measured, measuredStatus+",", ""),
+			"MEASURED [scoreStatus= score=0.6600 includedWeight=0.5000]", measuredObserved},
+		{"measured fixture with an unscoredReason", edit(measured, measuredStatus, measuredStatus+`, "unscoredReason": "insufficient_data"`),
+			"MEASURED [scoreStatus=measured score=0.6600 includedWeight=0.5000 unscoredReason=insufficient_data]", measuredObserved},
+		{"unscored fixture with scoreStatus measured", edit(unscored, unscoredStatus, measuredStatus),
+			"UNSCORED [scoreStatus=measured score=null includedWeight=0.3000 unscoredReason=insufficient_data]", unscoredObserved},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path, code, out := runText(t, tc.doc)
+			want := failBlock(path, "expected: "+tc.expected+"\n       observed: "+tc.observed)
+			if code != 1 || out != want {
+				t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, out, want)
+			}
+		})
+	}
+}
+
 // loadErrorLines is the line both verifiers print for each fixture under
 // fixtures/load-errors/; ../python/test_verify.py holds the same lines.
 var loadErrorLines = map[string]string{

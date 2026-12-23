@@ -24,7 +24,9 @@ C locale. A fixture whose fixtureType is missing, null, "" or "otherType"
 prints the SKIP line the Go verifier prints, with an empty fixtureType for
 the first three. Before check 1, a §5.1 body in which an object writes one
 member name twice, or which has a member its section does not give it, is
-REJECT [PARSE_ERROR] with the line the Go verifier prints.
+REJECT [PARSE_ERROR] with the line the Go verifier prints. A
+trustScoreComposition fixture whose expected.composition contradicts its
+verdict fails.
 
 Run from this directory:
     python3 -m unittest -v test_verify
@@ -57,6 +59,7 @@ FIXTURES = Path(__file__).resolve().parent.parent.parent / "fixtures"
 REPLAY = FIXTURES / "challenge-response-replay.json"
 VALID = FIXTURES / "challenge-response-valid.json"
 COMPOSITION = FIXTURES / "trust-score-measured-at-included-weight-0.50.json"
+UNSCORED = FIXTURES / "trust-score-unscored-zero-event-agent.json"
 LOAD_ERRORS = FIXTURES / "load-errors"
 AGENT_BOUND_KEY = FIXTURES.parent / "vectors" / "agent-bound-key.json"
 
@@ -2218,6 +2221,46 @@ class SkipLineTest(unittest.TestCase):
                 )
                 self.assertEqual(err, "")
                 self.assertEqual(code, 0)
+
+
+class ExpectedCompositionTest(unittest.TestCase):
+    """A trustScoreComposition fixture whose expected.composition contradicts
+    the verdict fails, although its verifyResult, score and includedWeight
+    match: a scoreStatus other than measured for MEASURED or unscored for
+    UNSCORED, a missing or null one included, and an unscoredReason on a
+    MEASURED fixture. The cases are built from the measured fixture at the
+    threshold and the unscored fixture. ../go/verify_test.go builds the same
+    cases and expects the same lines."""
+
+    def test_expected_composition_that_contradicts_the_verdict_fails(self) -> None:
+        measured = COMPOSITION.read_text(encoding="utf-8")
+        unscored = UNSCORED.read_text(encoding="utf-8")
+        measured_status, unscored_status = '"scoreStatus": "measured"', '"scoreStatus": "unscored"'
+        self.assertEqual(measured.count(measured_status), 1)
+        self.assertEqual(unscored.count(unscored_status), 1)
+        measured_observed = "MEASURED[score=0.6600 includedWeight=0.5000]"
+        unscored_observed = "UNSCORED[score=null unscoredReason=insufficient_data includedWeight=0.3000]"
+        cases = [
+            ("measured fixture with scoreStatus unscored", measured.replace(measured_status, unscored_status),
+             "MEASURED [scoreStatus=unscored score=0.6600 includedWeight=0.5000]", measured_observed),
+            ("measured fixture with scoreStatus MEASURED", measured.replace(measured_status, '"scoreStatus": "MEASURED"'),
+             "MEASURED [scoreStatus=MEASURED score=0.6600 includedWeight=0.5000]", measured_observed),
+            ("measured fixture with scoreStatus null", measured.replace(measured_status, '"scoreStatus": null'),
+             "MEASURED [scoreStatus= score=0.6600 includedWeight=0.5000]", measured_observed),
+            ("measured fixture with no scoreStatus", measured.replace(measured_status + ",", ""),
+             "MEASURED [scoreStatus= score=0.6600 includedWeight=0.5000]", measured_observed),
+            ("measured fixture with an unscoredReason",
+             measured.replace(measured_status, measured_status + ', "unscoredReason": "insufficient_data"'),
+             "MEASURED [scoreStatus=measured score=0.6600 includedWeight=0.5000 unscoredReason=insufficient_data]", measured_observed),
+            ("unscored fixture with scoreStatus measured", unscored.replace(unscored_status, measured_status),
+             "UNSCORED [scoreStatus=measured score=null includedWeight=0.3000 unscoredReason=insufficient_data]", unscored_observed),
+        ]
+        for name, text, expected, observed in cases:
+            with self.subTest(name):
+                path, code, out, err = run_text(text)
+                self.assertEqual(out, fail_block(path, f"expected: {expected}\n       observed: {observed}"))
+                self.assertEqual(err, "")
+                self.assertEqual(code, 1)
 
 
 # The line both verifiers print for each fixture under fixtures/load-errors/;
