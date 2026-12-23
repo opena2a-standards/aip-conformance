@@ -1286,8 +1286,9 @@ class BodyMemberNameRuleTest(unittest.TestCase):
     test over the two in the same order. In a body the duplicate test names
     the object that opens first, and in it the name whose second occurrence
     comes first; the defined-name test names the first undefined member in
-    document order. The cases are built from the valid fixture.
-    ../go/verify_test.go builds the same cases and expects the same lines."""
+    document order. The rule holds whatever the JSON type of the values. The
+    cases are built from the valid fixture. ../go/verify_test.go builds the
+    same cases and expects the same lines."""
 
     def setUp(self) -> None:
         self.text = VALID.read_text(encoding="utf-8")
@@ -1324,6 +1325,7 @@ class BodyMemberNameRuleTest(unittest.TestCase):
         key_id_twice = after(response, "keyId", '"keyId": ' + value(response, "keyId"))
         nonce_case = after(challenge, "nonce", '"Nonce": ' + value(challenge, "nonce"))
         clock = member_text(self.text, "clockRfc3339")
+        nonce, signed_at = member_text(challenge, "nonce"), member_text(response, "signedAt")
         cases = [
             (
                 "a response member written twice, the second time with another DID",
@@ -1413,6 +1415,51 @@ class BodyMemberNameRuleTest(unittest.TestCase):
                 "one unpaired surrogate escape",
                 self.fixture(challenge, after(response, "algorithm", '"\\ud800": 1')),
                 member_name_reason("response", "undefined", '"\\ufffd"'),
+            ),
+            (
+                "a challenge member written twice, the second time as a number",
+                self.fixture(after(challenge, "nonce", '"nonce": 7'), response),
+                member_name_reason("challenge", "duplicate", '"nonce"'),
+            ),
+            (
+                "a challenge member written twice, the first time as a number",
+                self.fixture(after(challenge, "agentDid", '"nonce": 7'), response),
+                member_name_reason("challenge", "duplicate", '"nonce"'),
+            ),
+            (
+                "a challenge member written twice, the second time as an object",
+                self.fixture(after(challenge, "nonce", '"nonce": {"a": 1}'), response),
+                member_name_reason("challenge", "duplicate", '"nonce"'),
+            ),
+            (
+                "a challenge member written twice, the second time as an object that repeats a name",
+                self.fixture(after(challenge, "nonce", '"nonce": {"a": 1, "a": 2}'), response),
+                member_name_reason("challenge", "duplicate", '"nonce"'),
+            ),
+            (
+                "a challenge member written once, as an object that repeats a name",
+                self.fixture(challenge.replace(nonce, '"nonce": {"a": 1, "a": 2}', 1), response),
+                member_name_reason("challenge", "duplicate", '"a"'),
+            ),
+            (
+                "signedAt written twice, the second time as a number",
+                self.fixture(challenge, after(response, "signedAt", '"signedAt": 7')),
+                member_name_reason("response", "duplicate", '"signedAt"'),
+            ),
+            (
+                "signedAt holding a number, and another response member written twice",
+                self.fixture(challenge, key_id_twice.replace(signed_at, '"signedAt": 7', 1)),
+                member_name_reason("response", "duplicate", '"keyId"'),
+            ),
+            (
+                "signedAt holding a number, and an undefined response member",
+                self.fixture(challenge, after(response, "keyId", '"x": 1').replace(signed_at, '"signedAt": 7', 1)),
+                member_name_reason("response", "undefined", '"x"'),
+            ),
+            (
+                "a challenge that is not an object, and a response member written twice",
+                self.fixture("7", key_id_twice),
+                member_name_reason("response", "duplicate", '"keyId"'),
             ),
             (
                 "before check 3 reads a clock that is not a date-time",
