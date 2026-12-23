@@ -4,7 +4,7 @@
 //
 //	go run github.com/opena2a-standards/aip-conformance/verifiers/go@<version>
 //
-// The README's first command names the current suite version. The embedded
+// The README's first command names a commit of the main branch. The embedded
 // bytes are the fixtures/*.json files committed at the module version in
 // use, the files MANIFEST.sha256 pins outside fixtures/load-errors/.
 package aipconformance

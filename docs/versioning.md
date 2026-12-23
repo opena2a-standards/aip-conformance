@@ -54,12 +54,17 @@ revision.
 - Existing fixtures are immutable once published. If a fixture needs to
   change semantically, it ships under a new name. This is what makes
   `MANIFEST.sha256` a useful regression check.
-- The Go module is tagged at each suite version the README's status line
-  declares (`**Status: vX.Y` is tag `vX.Y.Z`), and the README's first
-  command names that tag; a module version is an immutable fixture set.
-  Name a version rather than `@latest`: the public module proxy answers
-  `@latest` and `@main` on the `verifiers/go` path with the module that
-  lived there before the entry point was published, whose go.mod declares
-  another path, and the go command stops on that module before it tries
-  the root module (measured 2026-10-18 through proxy.golang.org; the same
-  command with a version named ran every fixture and exited 0).
+- The Go module has no tag yet, so the README's first command names a
+  commit of the main branch by its full id, and the go command gives that
+  commit the version `v0.0.0-<commit time>-<first 12 digits of the id>`; a
+  module version is an immutable fixture set. The tests run that command
+  against that commit (`TestReadmeFirstCommandRunsThePinnedRevision` in
+  `verifiers/go/published_test.go`), so the command moves to a later commit
+  only once that commit is on main. The tag of a suite version the README's
+  status line declares is `vX.Y.Z` for `**Status: vX.Y`; the README names
+  it once it is pushed. Name a commit or a tag rather than `@latest`: the
+  public module proxy answers `@latest` and `@main` on the `verifiers/go`
+  path with the module that lived there before the entry point was
+  published, whose go.mod declares another path, and the go command stops
+  on that module before it tries the root module (measured 2026-10-18
+  through proxy.golang.org).

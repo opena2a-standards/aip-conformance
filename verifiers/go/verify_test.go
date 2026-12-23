@@ -27,23 +27,41 @@ import (
 )
 
 // publishedModule is the module path a user types. The README's first command
-// is `go run <publishedModule>/verifiers/go@<publishedVersion>`, and the go
+// is `go run <publishedModule>/verifiers/go@<publishedRevision>`, and the go
 // command resolves that package only when go.mod declares this exact path:
 // the GitHub repository is opena2a-standards/aip-conformance, so any other
 // path makes the published entry point fail with "module declares its path
 // as ...".
 const publishedModule = "github.com/opena2a-standards/aip-conformance"
 
-// publishedVersion is the module version the README's first command names:
-// the tag of the suite version the README's status line declares
-// (`**Status: vX.Y` is tag vX.Y.Z). The command names a version rather than
-// @latest because the public module proxy answers @latest and @main on the
-// verifiers/go path with the module that lived there before the entry point
-// was published, whose go.mod declares another path, and the go command
-// stops on that module before it tries the root module (measured 2026-10-18
-// through proxy.golang.org; the command with a version named ran every
-// fixture and exited 0).
-const publishedVersion = "v0.3.0"
+// publishedRevision is the ref the README's first command names: the full id
+// of a commit on this repository's main branch. The repository has no tag
+// yet, so a tag in that command makes the go command stop on "unknown
+// revision"; a commit id resolves as soon as the commit is on main. The
+// command names a revision rather than @latest because the public module
+// proxy answers @latest and @main on the verifiers/go path with the module
+// that lived there before the entry point was published, whose go.mod
+// declares another path, and the go command stops on that module before it
+// tries the root module (measured 2026-10-18 through proxy.golang.org).
+//
+// publishedVersion is the module version the go command gives that commit,
+// which the verifier prints on its first output line: with no tag before the
+// commit, v0.0.0-<commit time in UTC>-<the first 12 digits of the id>.
+//
+// To move the pair, take a commit of main; this prints its id and the time
+// its version carries:
+//
+//	TZ=UTC git log -1 --format='%H %cd' --date=format-local:%Y%m%d%H%M%S <commit>
+const (
+	publishedRevision = "953ed516f14afdc645f1ed55c2f0f1cda6a79a9a"
+	publishedVersion  = "v0.0.0-20261223103724-953ed516f14a"
+)
+
+// suiteTag is the tag the suite version the README's status line declares
+// will carry (`**Status: vX.Y` is tag vX.Y.Z). It is not pushed, which is
+// why the README names publishedRevision; the tests that stage the
+// repository with this tag show what the go command does once it is.
+const suiteTag = "v0.3.0"
 
 // statusVersion matches the suite version the README's status line declares,
 // as scripts/conformance_profile.py reads it.
@@ -51,6 +69,13 @@ var statusVersion = regexp.MustCompile(`\*\*Status: (v\d+(?:\.\d+)+)`)
 
 // semverTag matches a release tag of the form vX.Y.Z.
 var semverTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// fullCommitID matches a full git commit id.
+var fullCommitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// pseudoVersion matches the module version the go command gives a commit
+// that no tag precedes.
+var pseudoVersion = regexp.MustCompile(`^v0\.0\.0-\d{14}-[0-9a-f]{12}$`)
 
 // checkoutFixtures is the repository's fixtures/ directory, the set both
 // verifiers and CI walk; the test binary runs with verifiers/go as its
@@ -78,7 +103,7 @@ func TestModulePathIsThePublishedImportPath(t *testing.T) {
 	}
 	if bi.Main.Path != publishedModule {
 		t.Fatalf("main module path is %q, want %q so that `go run %s/verifiers/go@%s` resolves",
-			bi.Main.Path, publishedModule, publishedModule, publishedVersion)
+			bi.Main.Path, publishedModule, publishedModule, publishedRevision)
 	}
 }
 
@@ -97,28 +122,40 @@ func firstBashCommand(text string) string {
 }
 
 // TestReadmeFirstCommandIsThePublishedEntryPoint pins the README's first
-// command to the published module path and version, and the version to a
-// release tag within the suite version the README's status line declares,
-// so the three move together.
+// command to the published module path and revision, the first output line
+// the README quotes to the version the go command gives that revision, and
+// suiteTag to the suite version the README's status line declares, so they
+// move together.
 func TestReadmeFirstCommandIsThePublishedEntryPoint(t *testing.T) {
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "go run " + publishedModule + "/verifiers/go@" + publishedVersion
+	want := "go run " + publishedModule + "/verifiers/go@" + publishedRevision
 	if got := firstBashCommand(string(readme)); got != want {
 		t.Fatalf("README's first command is %q, want %q", got, want)
 	}
-	if !semverTag.MatchString(publishedVersion) {
-		t.Fatalf("publishedVersion %q is not a release tag vX.Y.Z", publishedVersion)
+	if !fullCommitID.MatchString(publishedRevision) {
+		t.Fatalf("publishedRevision %q is not a full commit id", publishedRevision)
+	}
+	if !pseudoVersion.MatchString(publishedVersion) || !strings.HasSuffix(publishedVersion, "-"+publishedRevision[:12]) {
+		t.Fatalf("publishedVersion %q is not the version of %s: v0.0.0-<commit time>-%s",
+			publishedVersion, publishedRevision, publishedRevision[:12])
+	}
+	if quoted := " embedded in " + publishedModule + " " + publishedVersion + "\n"; !strings.Contains(string(readme), quoted) {
+		t.Errorf("README quotes no first output line ending in %q, the version of the revision its first command names",
+			strings.TrimSpace(quoted))
+	}
+	if !semverTag.MatchString(suiteTag) {
+		t.Fatalf("suiteTag %q is not a release tag vX.Y.Z", suiteTag)
 	}
 	m := statusVersion.FindSubmatch(readme)
 	if m == nil {
 		t.Fatal("README has no `**Status: vX.Y` line to take the suite version from")
 	}
-	if status := string(m[1]); !strings.HasPrefix(publishedVersion, status+".") {
-		t.Fatalf("the README's first command names %s; its status line declares %s, so the tag must be %s.<patch>",
-			publishedVersion, status, status)
+	if status := string(m[1]); !strings.HasPrefix(suiteTag, status+".") {
+		t.Fatalf("suiteTag is %s; the README's status line declares %s, so the tag must be %s.<patch>",
+			suiteTag, status, status)
 	}
 }
 

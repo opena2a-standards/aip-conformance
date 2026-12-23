@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -26,17 +28,20 @@ const (
 )
 
 // publishedRepository stands in for the GitHub repository after this commit
-// lands and the tag publishedVersion is pushed. See stagePublishedRepository.
+// lands: stageRepositoryFrom gives it the checkout's history and no tag, as
+// GitHub has it today, and stagePublishedRepository adds the tag suiteTag,
+// as GitHub has it once that tag is pushed.
 type publishedRepository struct {
 	tmp      string   // the temporary directory everything below lives in
 	work     string   // an empty directory outside any module, the user's cwd
 	modcache string   // the GOMODCACHE in env
 	env      []string // go command environment resolving publishedModule from the bare repository
+	bareEnv  []string // env with GIT_DIR naming the bare repository
 }
 
 // stagePublishedRepository creates a bare repository whose main branch is
 // HEAD of the checkout at ../.. (the test binary runs with verifiers/go as
-// its working directory), tagged publishedVersion, and returns an
+// its working directory), tagged suiteTag, and returns an
 // environment in which the go command resolves publishedModule from it:
 // GOPROXY=direct makes the go command resolve modules from version control,
 // and a git url.<base>.insteadOf rule in a private git configuration points
@@ -59,6 +64,20 @@ func stagePublishedRepository(t *testing.T) *publishedRepository {
 // stagePublishedRepositoryFrom is stagePublishedRepository for the checkout
 // at the path checkout.
 func stagePublishedRepositoryFrom(t *testing.T, checkout string) *publishedRepository {
+	t.Helper()
+	repo := stageRepositoryFrom(t, checkout)
+	// The tag of the suite version, at the commit under test.
+	cmd := exec.Command("git", "tag", suiteTag, "refs/heads/main")
+	cmd.Env = repo.bareEnv
+	mustSucceed(t, cmd)
+	return repo
+}
+
+// stageRepositoryFrom is stagePublishedRepositoryFrom without the tag: the
+// bare repository holds the history of the checkout's HEAD as its main
+// branch and no tag, so the go command gives each commit the version
+// v0.0.0-<commit time>-<the first 12 digits of its id>.
+func stageRepositoryFrom(t *testing.T, checkout string) *publishedRepository {
 	t.Helper()
 	skipUnlessStaging(t)
 
@@ -97,27 +116,23 @@ func stagePublishedRepositoryFrom(t *testing.T, checkout string) *publishedRepos
 		"GOPATH="+filepath.Join(tmp, "gopath"),
 		"GOMODCACHE="+repo.modcache,
 	)
-	bareEnv := append(slices.Clone(repo.env), "GIT_DIR="+bare)
+	repo.bareEnv = append(slices.Clone(repo.env), "GIT_DIR="+bare)
 
 	cmd := exec.Command("git", "init", "--quiet", "--bare")
-	cmd.Env = bareEnv
+	cmd.Env = repo.bareEnv
 	mustSucceed(t, cmd)
 	// The fetch runs in the checkout and names it ".", which keeps the path
 	// off the command line (gosec G204). --update-shallow takes HEAD from a
 	// shallow checkout, such as a `git clone --depth=1`, and makes the bare
 	// repository shallow too. Without it git rejects refs/heads/main from a
 	// shallow checkout ("shallow roots are not allowed to be updated") and
-	// still exits 0, which leaves no main for the tag below.
+	// still exits 0, which leaves no main for the go command to resolve.
 	cmd = exec.Command("git", "fetch", "--quiet", "--no-tags", "--update-shallow", ".", "HEAD:refs/heads/main")
 	cmd.Dir = checkout
-	cmd.Env = bareEnv
+	cmd.Env = repo.bareEnv
 	mustSucceed(t, cmd)
 	cmd = exec.Command("git", "symbolic-ref", "HEAD", "refs/heads/main")
-	cmd.Env = bareEnv
-	mustSucceed(t, cmd)
-	// The tag the README's first command names, at the commit under test.
-	cmd = exec.Command("git", "tag", publishedVersion, "refs/heads/main")
-	cmd.Env = bareEnv
+	cmd.Env = repo.bareEnv
 	mustSucceed(t, cmd)
 	return repo
 }
@@ -157,14 +172,14 @@ func (r *publishedRepository) run(cmd *exec.Cmd, env []string) (stdout, stderr s
 	return out.String(), errOut.String(), err
 }
 
-// assertPublishedRun checks a run of the README's first command: the go
-// command fetched the module root at publishedVersion and no module under
-// verifiers/ (the verifier is a package of the root module, not a module of
-// its own), the first output line names that version, every fixtures/*.json
-// file has a PASS line, and the summary counts them all.
-func assertPublishedRun(t *testing.T, stdout, stderr string) {
+// assertPublishedRun checks a run of the published entry point over the
+// commit under test: the go command fetched the module root at version and
+// no module under verifiers/ (the verifier is a package of the root module,
+// not a module of its own), the first output line names that version, every
+// fixtures/*.json file has a PASS line, and the summary counts them all.
+func assertPublishedRun(t *testing.T, stdout, stderr, version string) {
 	t.Helper()
-	download := fmt.Sprintf("go: downloading %s %s\n", publishedModule, publishedVersion)
+	download := fmt.Sprintf("go: downloading %s %s\n", publishedModule, version)
 	if !strings.Contains(stderr, download) {
 		t.Errorf("stderr lacks %q:\n%s", strings.TrimSpace(download), stderr)
 	}
@@ -173,7 +188,7 @@ func assertPublishedRun(t *testing.T, stdout, stderr string) {
 	}
 	names := checkoutFixtureNames(t)
 	first, _, _ := strings.Cut(stdout, "\n")
-	if want := fmt.Sprintf("fixtures: %d embedded in %s %s", len(names), publishedModule, publishedVersion); first != want {
+	if want := fmt.Sprintf("fixtures: %d embedded in %s %s", len(names), publishedModule, version); first != want {
 		t.Errorf("first line %q, want %q", first, want)
 	}
 	for _, name := range names {
@@ -187,23 +202,122 @@ func assertPublishedRun(t *testing.T, stdout, stderr string) {
 	}
 }
 
-// TestPublishedCommandRunsTheCommittedTree runs the README's first command,
+// summaryLine matches the summary of a run in which every fixture passed.
+var summaryLine = regexp.MustCompile(`(?m)^summary: (\d+) pass, 0 fail \((\d+) fixtures\)$`)
+
+// downloadedRevision matches the go command's report that it fetched the
+// module root at the version of a commit that no tag precedes.
+var downloadedRevision = regexp.MustCompile(
+	`(?m)^go: downloading ` + regexp.QuoteMeta(publishedModule) + ` (v0\.0\.0-\d{14}-[0-9a-f]{12})$`)
+
+// TestReadmeFirstCommandRunsThePinnedRevision runs the README's first
+// command as written,
 //
-//	go run github.com/opena2a-standards/aip-conformance/verifiers/go@<publishedVersion>
+//	go run github.com/opena2a-standards/aip-conformance/verifiers/go@<publishedRevision>
 //
-// through the go command itself against the staged repository, offline.
-func TestPublishedCommandRunsTheCommittedTree(t *testing.T) {
-	repo := stagePublishedRepository(t)
-	cmd := exec.Command("go", "run", publishedModule+"/verifiers/go@"+publishedVersion)
+// through the go command itself, offline, against a staged repository that
+// has no tag, as the GitHub repository has none. The commit the README names
+// must be one this repository has, in the history of the commit under test:
+// a ref it lacks, such as a tag that was never pushed, stops the go command
+// on "unknown revision" for every user. The run must fetch the module root
+// at publishedVersion, name that version on its first output line and pass
+// every fixture embedded at that commit.
+//
+// A shallow clone that does not reach publishedRevision cannot tell a commit
+// that is missing from one it did not fetch, so there the test stops after
+// logging that; `git fetch --unshallow` gives it the history.
+func TestReadmeFirstCommandRunsThePinnedRevision(t *testing.T) {
+	skipUnlessStaging(t)
+	checkout := filepath.Join("..", "..")
+	has := exec.Command("git", "cat-file", "-e", publishedRevision+"^{commit}")
+	has.Dir = checkout
+	if err := has.Run(); err != nil {
+		shallow := exec.Command("git", "rev-parse", "--is-shallow-repository")
+		shallow.Dir = checkout
+		if strings.TrimSpace(mustSucceed(t, shallow)) != "true" {
+			t.Fatalf("the README's first command names %s, a commit this repository does not have: %v", publishedRevision, err)
+		}
+		t.Logf("this clone is shallow and does not reach %s; not run", publishedRevision)
+		return
+	}
+	ancestor := exec.Command("git", "merge-base", "--is-ancestor", publishedRevision, "HEAD")
+	ancestor.Dir = checkout
+	if err := ancestor.Run(); err != nil {
+		t.Fatalf("the README's first command names %s, which is not in the history of HEAD: %v", publishedRevision, err)
+	}
+
+	repo := stageRepositoryFrom(t, checkout)
+	cmd := exec.Command("go", "run", publishedModule+"/verifiers/go@"+publishedRevision)
 	stdout, stderr, err := repo.run(cmd, repo.env)
 	if err != nil {
 		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(cmd.Args, " "), err, stdout, stderr)
 	}
-	assertPublishedRun(t, stdout, stderr)
+	download := fmt.Sprintf("go: downloading %s %s\n", publishedModule, publishedVersion)
+	if !strings.Contains(stderr, download) {
+		t.Errorf("stderr lacks %q:\n%s", strings.TrimSpace(download), stderr)
+	}
+	if nested := "go: downloading " + publishedModule + "/verifiers"; strings.Contains(stderr, nested) {
+		t.Errorf("stderr reports a module under verifiers/:\n%s", stderr)
+	}
+	m := summaryLine.FindStringSubmatch(stdout)
+	if m == nil || m[1] != m[2] || m[1] == "0" {
+		t.Fatalf("no summary of a run in which every fixture passed in:\n%s", stdout)
+	}
+	first, _, _ := strings.Cut(stdout, "\n")
+	if want := fmt.Sprintf("fixtures: %s embedded in %s %s", m[1], publishedModule, publishedVersion); first != want {
+		t.Errorf("first line %q, want %q", first, want)
+	}
+	if got := strconv.Itoa(strings.Count(stdout, "\nPASS  "+embeddedFixtureDir+"/")); got != m[1] {
+		t.Errorf("%s PASS lines for embedded fixtures, summary counts %s:\n%s", got, m[1], stdout)
+	}
 }
 
-// TestPublishedCommandRunsFromAShallowCheckout runs the README's first
-// command against a repository staged from a shallow one: a bare repository
+// TestRevisionWithoutATagRunsTheCommittedTree runs the entry point the way
+// the README's first command does, by revision against a repository with no
+// tag, over the commit under test: main of the staged repository is HEAD of
+// the checkout. The go command must give that commit the version
+// v0.0.0-<commit time>-<the first 12 digits of its id>, take the verifier
+// from the module root at that version and pass every fixtures/*.json file.
+// A commit that passes this is one the README's first command can name once
+// it is on the repository's main branch.
+func TestRevisionWithoutATagRunsTheCommittedTree(t *testing.T) {
+	checkout := filepath.Join("..", "..")
+	repo := stageRepositoryFrom(t, checkout)
+	cmd := exec.Command("go", "run", publishedModule+"/verifiers/go@main")
+	stdout, stderr, err := repo.run(cmd, repo.env)
+	if err != nil {
+		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(cmd.Args, " "), err, stdout, stderr)
+	}
+	m := downloadedRevision.FindStringSubmatch(stderr)
+	if m == nil {
+		t.Fatalf("stderr reports no download of %s at the version of an untagged commit:\n%s", publishedModule, stderr)
+	}
+	head := exec.Command("git", "rev-parse", "HEAD")
+	head.Dir = checkout
+	if id := strings.TrimSpace(mustSucceed(t, head)); len(id) < 12 || !strings.HasSuffix(m[1], "-"+id[:12]) {
+		t.Errorf("the go command resolved main to %s, which does not end in the id of HEAD, %s", m[1], id)
+	}
+	assertPublishedRun(t, stdout, stderr, m[1])
+}
+
+// TestPublishedCommandRunsTheCommittedTree runs the entry point by tag,
+//
+//	go run github.com/opena2a-standards/aip-conformance/verifiers/go@<suiteTag>
+//
+// through the go command itself against the staged repository, offline: the
+// command the README's first one becomes once suiteTag is pushed.
+func TestPublishedCommandRunsTheCommittedTree(t *testing.T) {
+	repo := stagePublishedRepository(t)
+	cmd := exec.Command("go", "run", publishedModule+"/verifiers/go@"+suiteTag)
+	stdout, stderr, err := repo.run(cmd, repo.env)
+	if err != nil {
+		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(cmd.Args, " "), err, stdout, stderr)
+	}
+	assertPublishedRun(t, stdout, stderr, suiteTag)
+}
+
+// TestPublishedCommandRunsFromAShallowCheckout runs the entry point by tag
+// against a repository staged from a shallow one: a bare repository
 // holding HEAD of the checkout at depth 1, the history a
 // `git clone --depth=1` leaves. A full checkout tests the shallow case too.
 func TestPublishedCommandRunsFromAShallowCheckout(t *testing.T) {
@@ -231,27 +345,27 @@ func TestPublishedCommandRunsFromAShallowCheckout(t *testing.T) {
 	}
 
 	repo := stagePublishedRepositoryFrom(t, shallow)
-	cmd = exec.Command("go", "run", publishedModule+"/verifiers/go@"+publishedVersion)
+	cmd = exec.Command("go", "run", publishedModule+"/verifiers/go@"+suiteTag)
 	stdout, stderr, err := repo.run(cmd, repo.env)
 	if err != nil {
 		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(cmd.Args, " "), err, stdout, stderr)
 	}
-	assertPublishedRun(t, stdout, stderr)
+	assertPublishedRun(t, stdout, stderr, suiteTag)
 }
 
 // TestNamedVersionResolvesWhereLatestStopsOnThePrePublicationModule models
 // the public module proxy. The proxy is the module cache's download
 // directory, which has the proxy layout, filled by a direct run of the
-// README's first command and then given what proxy.golang.org serves for
+// entry point by tag and then given what proxy.golang.org serves for
 // the verifiers/go path: @latest and the version list answered with
 // prePublicationVersion, whose go.mod declares another module path.
 //
 // Against that proxy, @latest fails the way it fails for a user, on the
-// module path of the pre-publication module, while the README's first
-// command, which names the version, reaches the root module and runs.
+// module path of the pre-publication module, while the command that names
+// the version reaches the root module and runs.
 func TestNamedVersionResolvesWhereLatestStopsOnThePrePublicationModule(t *testing.T) {
 	repo := stagePublishedRepository(t)
-	cmd := exec.Command("go", "run", publishedModule+"/verifiers/go@"+publishedVersion)
+	cmd := exec.Command("go", "run", publishedModule+"/verifiers/go@"+suiteTag)
 	if stdout, stderr, err := repo.run(cmd, repo.env); err != nil {
 		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(cmd.Args, " "), err, stdout, stderr)
 	}
@@ -259,8 +373,8 @@ func TestNamedVersionResolvesWhereLatestStopsOnThePrePublicationModule(t *testin
 	proxy := filepath.Join(repo.modcache, "cache", "download")
 	root := filepath.Join(proxy, filepath.FromSlash(publishedModule))
 	nested := filepath.Join(root, "verifiers", "go")
-	writeProxyFile(t, filepath.Join(root, "@latest"), `{"Version":"`+publishedVersion+`","Time":"2026-10-18T00:00:00Z"}`)
-	writeProxyFile(t, filepath.Join(root, "@v", "list"), publishedVersion+"\n")
+	writeProxyFile(t, filepath.Join(root, "@latest"), `{"Version":"`+suiteTag+`","Time":"2026-10-18T00:00:00Z"}`)
+	writeProxyFile(t, filepath.Join(root, "@v", "list"), suiteTag+"\n")
 	writeProxyFile(t, filepath.Join(nested, "@latest"), prePublicationInfo)
 	writeProxyFile(t, filepath.Join(nested, "@v", "list"), prePublicationVersion+"\n")
 	writeProxyFile(t, filepath.Join(nested, "@v", prePublicationVersion+".info"), prePublicationInfo)
@@ -291,12 +405,12 @@ func TestNamedVersionResolvesWhereLatestStopsOnThePrePublicationModule(t *testin
 		t.Errorf("%s failed for another reason than %q:\n%s", strings.Join(cmd.Args, " "), want, stderr)
 	}
 
-	cmd = exec.Command("go", "run", publishedModule+"/verifiers/go@"+publishedVersion)
+	cmd = exec.Command("go", "run", publishedModule+"/verifiers/go@"+suiteTag)
 	stdout, stderr, err = repo.run(cmd, proxyEnv("modcache-named"))
 	if err != nil {
 		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(cmd.Args, " "), err, stdout, stderr)
 	}
-	assertPublishedRun(t, stdout, stderr)
+	assertPublishedRun(t, stdout, stderr, suiteTag)
 }
 
 // writeProxyFile writes content at path, creating its directory and

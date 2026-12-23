@@ -16,15 +16,18 @@ the fixture set built in. With Go 1.22 or later installed, one command
 verifies the shipped fixtures and needs no clone:
 
 ```bash
-go run github.com/opena2a-standards/aip-conformance/verifiers/go@v0.3.0
+go run github.com/opena2a-standards/aip-conformance/verifiers/go@953ed516f14afdc645f1ed55c2f0f1cda6a79a9a
 ```
 
-The version is the suite version the status line declares, as a tag. The
-first output line repeats it with the module path, then one block per
-fixture follows and a summary:
+The ref is a commit of this repository's main branch; the tests run this
+command against it from a local copy of the repository. The suite version
+the status line declares has no tag yet, so `@v0.3.0` stops on `unknown
+revision`. The first output line names the module path and the version the
+go command gives that commit, then one block per fixture follows and a
+summary:
 
 ```text
-fixtures: 17 embedded in github.com/opena2a-standards/aip-conformance v0.3.0
+fixtures: 17 embedded in github.com/opena2a-standards/aip-conformance v0.0.0-20261223103724-953ed516f14a
 PASS  fixtures/challenge-response-echoed-agent-differs.json
        expected: REJECT [SIGNATURE_INVALID]
        observed: REJECT[SIGNATURE_INVALID: response.agentDid "did:opena2a:agent:agent_conformance_test_002" does not match challenge.agentDid "did:opena2a:agent:agent_conformance_test_001"]
@@ -32,10 +35,17 @@ PASS  fixtures/challenge-response-echoed-agent-differs.json
 summary: 17 pass, 0 fail (17 fixtures)
 ```
 
-Name the version: `@latest` does not reach the root module through the
+Name the commit: `@latest` does not reach the root module through the
 public module proxy ([why](docs/versioning.md#versioning-and-stability)).
-Pass directories or files to verify fixtures on disk instead, for example
-`./fixtures` in a checkout. Each verifier also runs from a checkout:
+Pass directories or files to verify fixtures on disk instead. In a checkout,
+this runs the Go verifier over the checkout's own fixtures from the
+repository root:
+
+```bash
+go run ./verifiers/go ./fixtures
+```
+
+Each verifier also runs from its own directory:
 
 ### Go
 
