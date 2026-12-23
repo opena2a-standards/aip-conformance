@@ -5,6 +5,8 @@ command-line arguments.
 
 The gate tests write an edited copy of docs/ecosystem.md, README.md or
 docs/versioning.md to a temporary directory and point the gates at the copy;
+the tests of the other files that cite the AIP spec version run the script in
+a temporary copy of the files it reads;
 the --spec-src tests write an AIP-SPEC.md to a temporary directory and name
 that directory; the command-line tests point the script's output at a
 conformance.json path in a temporary directory. The tracked files are never
@@ -17,7 +19,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -200,7 +205,8 @@ class SiblingCountGateTest(unittest.TestCase):
 
 class SpecVersionGateTest(unittest.TestCase):
     """README.md, the docs/versioning.md `AIP spec` row and this repository's
-    sibling-repositories row cite the AIP spec version conformance.json pins."""
+    sibling-repositories row cite the AIP spec version conformance.json pins.
+    CitingFilesTest covers the other files that cite it."""
 
     def setUp(self) -> None:
         self.pinned = conformance_profile.SUITE["spec"]["version"]
@@ -257,8 +263,10 @@ class SpecVersionGateTest(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         self.assertEqual(
             lines[-1],
-            "README.md, the docs/versioning.md AIP spec row and the docs/ecosystem.md "
-            f"sibling row cite AIP v{self.pinned}, the spec.version conformance.json pins",
+            "README.md, COSIGNERS.md, docs/USE-CASES.md, verifiers/python/verify.py, "
+            "scripts/generate-fixtures/main.go, the docs/versioning.md AIP spec row and the "
+            f"docs/ecosystem.md sibling row cite AIP v{self.pinned}, the spec.version "
+            "conformance.json pins",
         )
 
     def test_readme_citing_another_version_is_reported(self) -> None:
@@ -294,7 +302,7 @@ class SpecVersionGateTest(unittest.TestCase):
             lines,
             [
                 f"README.md: no 'AIP vX.Y.Z' citation; {self.pins}, "
-                f"so the README must cite 'AIP v{self.pinned}'"
+                f"so the file must cite 'AIP v{self.pinned}'"
             ],
         )
 
@@ -365,7 +373,7 @@ class SpecVersionGateTest(unittest.TestCase):
             problems,
             [
                 f"README.md: no 'AIP vX.Y.Z' citation; {self.pins}, "
-                f"so the README must cite 'AIP v{self.pinned}'"
+                f"so the file must cite 'AIP v{self.pinned}'"
             ],
         )
 
@@ -535,7 +543,7 @@ class SpecVersionGateTest(unittest.TestCase):
                     ],
                 )
 
-    def test_a_moved_pin_is_reported_in_each_of_the_three_places(self) -> None:
+    def test_a_moved_pin_is_reported_in_each_place(self) -> None:
         """With another spec.version pinned, the unedited docs are each reported."""
         with mock.patch.dict(conformance_profile.SUITE["spec"], {"version": OTHER_VERSION}):
             problems = conformance_profile.spec_version_drift()
@@ -552,8 +560,157 @@ class SpecVersionGateTest(unittest.TestCase):
             self.assertIn(expected, problems)
         self.assertEqual(
             sorted({problem.split(":")[0] for problem in problems}),
-            ["README.md", "docs/ecosystem.md", "docs/versioning.md"],
+            [
+                "COSIGNERS.md",
+                "README.md",
+                "docs/USE-CASES.md",
+                "docs/ecosystem.md",
+                "docs/versioning.md",
+                "scripts/generate-fixtures/main.go",
+                "verifiers/python/verify.py",
+            ],
         )
+
+
+class CitingFilesTest(unittest.TestCase):
+    """COSIGNERS.md, docs/USE-CASES.md, verifiers/python/verify.py and
+    scripts/generate-fixtures/main.go cite the spec.version conformance.json
+    pins. The script runs as CI runs it, in a copy of the files it reads."""
+
+    GENERATOR = "scripts/generate-fixtures/main.go"
+    # Each hand-written citation: the file, the text ahead of the version.
+    CITATIONS = (
+        ("COSIGNERS.md", "post-quantum signature path at\nv"),
+        ("docs/USE-CASES.md", "Underspecified canonical form in v"),
+        ("verifiers/python/verify.py", "Reference verifier for the AIP v"),
+        (GENERATOR, "// generate-fixtures produces the AIP v"),
+    )
+    CONSTANT = 'aipVersion        = "'
+
+    def setUp(self) -> None:
+        self.pinned = conformance_profile.SUITE["spec"]["version"]
+        self.pins = f"conformance.json pins spec.version {self.pinned}"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tree = Path(tmp.name)
+        shutil.copytree(REPO_ROOT / "fixtures", self.tree / "fixtures")
+        for name in (
+            "conformance.json",
+            "README.md",
+            "docs/ecosystem.md",
+            "docs/versioning.md",
+            "scripts/conformance_profile.py",
+            *(name for name, _ in self.CITATIONS),
+        ):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO_ROOT / name, self.tree / name)
+
+    def check(self) -> tuple[int, list[str]]:
+        """Run --check in the copy; return the exit code and the lines after the first."""
+        result = subprocess.run(
+            [sys.executable, "scripts/conformance_profile.py", "--check"],
+            cwd=self.tree,
+            capture_output=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        self.assertEqual(result.stderr, "")
+        return result.returncode, result.stdout.splitlines()[1:]
+
+    def check_edited(self, name: str, old: str, new: str) -> tuple[int, list[str], int]:
+        """Replace the one `old` in the copy's `name` with `new`, run --check and
+        restore the file. Also return the line number `new` ends on."""
+        path = self.tree / name
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, f"{name}: {old!r}")
+        end = text.index(old) + len(new)
+        edited = text.replace(old, new)
+        path.write_text(edited, encoding="utf-8")
+        try:
+            code, lines = self.check()
+        finally:
+            path.write_text(text, encoding="utf-8")
+        return code, lines, edited.count("\n", 0, end) + 1
+
+    def test_unchanged_tree_passes(self) -> None:
+        code, lines = self.check()
+        self.assertEqual(code, 0, lines)
+
+    def test_a_citation_of_another_version_is_reported(self) -> None:
+        for name, lead in self.CITATIONS:
+            for other in (OTHER_VERSION, "1.0.0-draft", self.pinned + ".1"):
+                with self.subTest(name=name, other=other):
+                    code, lines, lineno = self.check_edited(
+                        name, lead + self.pinned, lead + other
+                    )
+                    self.assertEqual(code, 1, lines)
+                    self.assertEqual(
+                        lines,
+                        [
+                            f"{name}:{lineno}: cites AIP v{other}; {self.pins}, "
+                            f"so the citation must read 'v{self.pinned}'"
+                        ],
+                    )
+
+    def test_a_file_that_no_longer_cites_a_version_is_reported(self) -> None:
+        for name, lead in self.CITATIONS:
+            with self.subTest(name=name):
+                code, lines, _ = self.check_edited(name, lead + self.pinned, "")
+                self.assertEqual(code, 1, lines)
+                self.assertEqual(
+                    lines,
+                    [
+                        f"{name}: no 'AIP vX.Y.Z' citation; {self.pins}, "
+                        f"so the file must cite 'AIP v{self.pinned}'"
+                    ],
+                )
+
+    def test_a_generator_constant_of_another_version_is_reported(self) -> None:
+        for other in (OTHER_VERSION, ""):
+            with self.subTest(other=other):
+                code, lines, lineno = self.check_edited(
+                    self.GENERATOR,
+                    f'{self.CONSTANT}{self.pinned}"',
+                    f'{self.CONSTANT}{other}"',
+                )
+                self.assertEqual(code, 1, lines)
+                self.assertEqual(
+                    lines,
+                    [
+                        f"{self.GENERATOR}:{lineno}: aipVersion is '{other}'; {self.pins}, "
+                        f"so it must be '{self.pinned}'"
+                    ],
+                )
+
+    def test_a_missing_generator_constant_is_reported(self) -> None:
+        code, lines, _ = self.check_edited(
+            self.GENERATOR, f'{self.CONSTANT}{self.pinned}"', ""
+        )
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(
+            lines,
+            [
+                f"{self.GENERATOR}: no aipVersion constant; {self.pins}, "
+                "so it must set aipVersion to that"
+            ],
+        )
+
+    def test_versions_of_other_things_are_not_citations(self) -> None:
+        with (self.tree / "COSIGNERS.md").open("a", encoding="utf-8") as doc:
+            doc.write("\nAt v0.1, signed with cosign v2.4.1 for ATP v1.0.0-rc1.\n")
+        code, lines = self.check()
+        self.assertEqual(code, 0, lines)
+
+    def test_both_docstrings_name_every_file_compared(self) -> None:
+        for doc in (conformance_profile.__doc__, conformance_profile.spec_version_drift.__doc__):
+            for name in (
+                "README.md",
+                "docs/versioning.md",
+                "docs/ecosystem.md",
+                "aipVersion",
+                *(name for name, _ in self.CITATIONS),
+            ):
+                self.assertIn(name, doc)
 
 
 class SpecSourceTest(unittest.TestCase):
