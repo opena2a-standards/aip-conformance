@@ -1022,15 +1022,15 @@ var noUTCOffset = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0
 // the month and year), hour, minute, second and offset must be in range,
 // which leaves out a second of 60, an hour of 24 and an offset hour of 24.
 // The fraction is cut to nanoseconds. The Python verifier's _parse_rfc3339
-// reads the same values as the same times, with the same messages, Python
-// quoting the value as repr does.
+// reads the same values as the same times, with the same messages, each
+// writing the value as strconv.QuoteToASCII writes it.
 func parseRFC3339(s string) (time.Time, error) {
 	m := rfc3339DateTime.FindStringSubmatch(s)
 	if m == nil {
 		if noUTCOffset.MatchString(s) {
-			return time.Time{}, fmt.Errorf("%q has no UTC offset", s)
+			return time.Time{}, fmt.Errorf("%s has no UTC offset", strconv.QuoteToASCII(s))
 		}
-		return time.Time{}, fmt.Errorf("%q is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm", s)
+		return time.Time{}, fmt.Errorf("%s is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm", strconv.QuoteToASCII(s))
 	}
 	// Each group read here is digits, or empty (0) for the offset of Z.
 	num := func(group string) int {
@@ -1056,7 +1056,7 @@ func parseRFC3339(s string) (time.Time, error) {
 		{"UTC offset minute", offsetMinute, 0, 59},
 	} {
 		if f.value < f.low || f.value > f.high {
-			return time.Time{}, fmt.Errorf("the %s of %q is out of range", f.name, s)
+			return time.Time{}, fmt.Errorf("the %s of %s is out of range", f.name, strconv.QuoteToASCII(s))
 		}
 	}
 	nsec := num((m[7] + "000000000")[:9])

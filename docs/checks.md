@@ -29,9 +29,11 @@ fails decides the reject category:
 
 When an echoed field differs, the reason shows both values; the
 `UNTRUSTED_KEY` and `UNTRUSTED_ISSUER` reasons and the ACCEPT note show the
-DID they name; and a `PARSE_ERROR` reason shows the duplicate or undefined
-member name. Each is written in double quotes, escaped as Go's
-`strconv.QuoteToASCII` escapes it, so both verifiers print the same bytes.
+DID they name; the `CHALLENGE_EXPIRED` reason for a `challenge.expiresAt`
+that is not a date-time of the form both verifiers read shows that value;
+and a `PARSE_ERROR` reason shows the duplicate or undefined member name.
+Each is written in double quotes, escaped as Go's `strconv.QuoteToASCII`
+escapes it, so both verifiers print the same bytes.
 
 All fixtures use:
 

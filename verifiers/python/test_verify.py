@@ -561,7 +561,7 @@ class NoUtcOffsetTest(unittest.TestCase):
                     edited(self.text, lambda d: d["verifierState"].update(clockRfc3339=clock)),
                     "FAIL",
                     "       fixture error: verifierState.clockRfc3339: "
-                    f"cannot be read as a date-time ({clock!r} has no UTC offset)\n",
+                    f"cannot be read as a date-time (\"{clock}\" has no UTC offset)\n",
                 )
 
     def test_challenge_timestamp_the_verifier_does_not_read_gets_the_go_verdict(self) -> None:
@@ -577,14 +577,14 @@ class NoUtcOffsetTest(unittest.TestCase):
                 "2026-05-28T00:03:00",
                 True,
                 "CHALLENGE_EXPIRED",
-                "challenge.expiresAt is not RFC 3339: '2026-05-28T00:03:00' has no UTC offset",
+                "challenge.expiresAt is not RFC 3339: \"2026-05-28T00:03:00\" has no UTC offset",
             ),
             (
                 "expiresAt",
                 "2026-05-28",
                 True,
                 "CHALLENGE_EXPIRED",
-                "challenge.expiresAt is not RFC 3339: '2026-05-28' has no UTC offset",
+                "challenge.expiresAt is not RFC 3339: \"2026-05-28\" has no UTC offset",
             ),
             (
                 "expiresAt",
@@ -638,8 +638,8 @@ FORM = "{} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:
 
 # Timestamps neither verifier reads, which each puts in the signed payload
 # as written, and the message each gives, with {} standing for the value as
-# the verifier quotes it (repr here, %q in Go). ../go/verify_test.go holds
-# the same table.
+# Go's strconv.QuoteToASCII writes it. ../go/verify_test.go holds the same
+# table.
 UNREAD_TIMESTAMPS = (
     ("2026-05-28T00:03Z", FORM),
     ("2026-05-28 00:03:00Z", FORM),
@@ -672,8 +672,8 @@ UNREAD_TIMESTAMPS = (
 class TimestampTest(unittest.TestCase):
     """A timestamp is read in the RFC 3339 form both verifiers read, as the
     same UTC time, and a timestamp outside it is signed as written: each
-    case in READ_TIMESTAMPS and UNREAD_TIMESTAMPS gets the verdict and
-    category that ../go/verify.go gives the same file, as a challenge
+    case in READ_TIMESTAMPS and UNREAD_TIMESTAMPS gets the verdict, category
+    and reason that ../go/verify.go gives the same file, as a challenge
     issuedAt or expiresAt that the response echoes as written, under the
     shipped signature or under one made over the payload the verifier
     builds. The cases are built from the valid fixture."""
@@ -709,13 +709,13 @@ class TimestampTest(unittest.TestCase):
                 self.assertEqual(verify._normalize_rfc3339(value), value)
                 with self.assertRaises(ValueError) as unread:
                     verify._parse_rfc3339(value)
-                self.assertEqual(str(unread.exception), problem.format(repr(value)))
+                self.assertEqual(str(unread.exception), problem.format(verify._quote_ascii(value)))
 
     def test_each_timestamp_gets_the_go_verdict(self) -> None:
         bad_signature = "Ed25519 signature did not verify against the canonical 5-field payload"
         shipped = "2026-05-28T00:03:00Z"
         cases = [(value, utc, after, "") for value, utc, after in READ_TIMESTAMPS]
-        cases += [(value, value, False, problem.format(repr(value))) for value, problem in UNREAD_TIMESTAMPS]
+        cases += [(value, value, False, problem.format(verify._quote_ascii(value))) for value, problem in UNREAD_TIMESTAMPS]
         for value, signed, after, problem in cases:
 
             def set_member(member: str, sign: bool = False) -> Callable[[dict], None]:
@@ -743,6 +743,34 @@ class TimestampTest(unittest.TestCase):
                 else:
                     reason = f"verifier clock 2026-05-28T00:00:00Z is not before challenge.expiresAt {signed}"
                     self.assert_verdict(set_member("expiresAt", sign=True), "REJECT", "CHALLENGE_EXPIRED", reason)
+
+    def test_unreadable_expires_at_reason_quotes_the_value(self) -> None:
+        """The CHALLENGE_EXPIRED reason for a signed expiresAt the verifier
+        does not read shows the value as Go's strconv.QuoteToASCII writes it,
+        whatever quotes, control characters or characters outside ASCII it
+        holds. ../go/verify_test.go holds the same cases and expects the same
+        lines."""
+        form = " is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm"
+        for value, problem in (
+            ("tomorrow", '"tomorrow"' + form),
+            ("it's \"soon\" \\", r'''"it's \"soon\" \\"''' + form),
+            ("2026-05-28T00:03:00Z\n", r'"2026-05-28T00:03:00Z\n"' + form),
+            ("nul\x00esc\x1bdel\x7f", r'"nul\x00esc\x1bdel\x7f"' + form),
+            ("nel\u0085rtl\u202e", r'"nel\u0085rtl\u202e"' + form),
+            ("demain à midi", r'"demain \u00e0 midi"' + form),
+            ("２０２６-05-28T00:03:00Z", r'"\uff12\uff10\uff12\uff16-05-28T00:03:00Z"' + form),
+            ("astral\U0001d400", r'"astral\U0001d400"' + form),
+            ("2026-05-28", '"2026-05-28" has no UTC offset'),
+            ("2026-05-28T24:00:00Z", 'the hour of "2026-05-28T24:00:00Z" is out of range'),
+        ):
+
+            def edit(d: dict) -> None:
+                for body in d["challengeResponse"].values():
+                    body["expiresAt"] = value
+                sign_as_written(d)
+
+            with self.subTest(value=value):
+                self.assert_verdict(edit, "REJECT", "CHALLENGE_EXPIRED", f"challenge.expiresAt is not RFC 3339: {problem}")
 
     def test_clock_outside_years_1_to_9999_is_read(self) -> None:
         def clock(value: str) -> Callable[[dict], None]:

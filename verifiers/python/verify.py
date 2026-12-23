@@ -448,13 +448,13 @@ def _parse_rfc3339(s: str) -> _Instant:
     and year), hour, minute, second and offset must be in range, which
     leaves out a second of 60, an hour of 24 and an offset hour of 24.
     The fraction is cut to nanoseconds. The Go verifier's parseRFC3339
-    reads the same values as the same times, with the same messages, Go
-    quoting the value as %q does."""
+    reads the same values as the same times, with the same messages, each
+    writing the value as Go's strconv.QuoteToASCII writes it."""
     m = _RFC3339_DATE_TIME.fullmatch(s)
     if m is None:
         if _NO_UTC_OFFSET.fullmatch(s):
-            raise ValueError(f"{s!r} has no UTC offset")
-        raise ValueError(f"{s!r} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm")
+            raise ValueError(f"{_quote_ascii(s)} has no UTC offset")
+        raise ValueError(f"{_quote_ascii(s)} is not of the form YYYY-MM-DDThh:mm:ss[.fraction] followed by Z, +hh:mm or -hh:mm")
     year, month, day, hour, minute, second = (int(g) for g in m.group(1, 2, 3, 4, 5, 6))
     sign, offset_hour, offset_minute = m.group(8), int(m.group(9) or 0), int(m.group(10) or 0)
     for field, value, low, high in (
@@ -467,7 +467,7 @@ def _parse_rfc3339(s: str) -> _Instant:
         ("UTC offset minute", offset_minute, 0, 59),
     ):
         if not low <= value <= high:
-            raise ValueError(f"the {field} of {s!r} is out of range")
+            raise ValueError(f"the {field} of {_quote_ascii(s)} is out of range")
     # Year 0 has the calendar of year 400.
     days = date(year or 400, month, day).toordinal() - (_DAYS_IN_400_YEARS if year == 0 else 0) - _UNIX_EPOCH_ORDINAL
     offset = (offset_hour * 60 + offset_minute) * 60 * (-1 if sign == "-" else 1)
