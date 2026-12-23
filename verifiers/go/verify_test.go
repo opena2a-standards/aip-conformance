@@ -1405,8 +1405,9 @@ func memberNameReason(body, defect, quoted string) string {
 // opens first, and in it the name whose second occurrence comes first; the
 // defined-name test names the first undefined member in document order. A
 // member is decoded only under its exact name, so an undefined member of
-// another JSON type does not stop the fixture loading. The cases are built
-// from the valid fixture. ../python/test_verify.py builds the same cases and
+// another JSON type does not stop the fixture loading, and neither does a
+// defined member that is not a string in a transcript the rule refuses. The
+// cases are built from the valid fixture. ../python/test_verify.py builds the same cases and
 // expects the same lines.
 func TestBodyMemberNameRuleRejectsBeforeCheck1(t *testing.T) {
 	raw, err := fs.ReadFile(aipconformance.Fixtures, embeddedFixtureDir+"/challenge-response-valid.json")
@@ -1476,6 +1477,24 @@ func TestBodyMemberNameRuleRejectsBeforeCheck1(t *testing.T) {
 			memberNameReason("response", "duplicate", "\"\\ufffd\"")},
 		{"one unpaired surrogate escape", fixture(challenge, after(response, "algorithm", "\"\\ud800\": 1")),
 			memberNameReason("response", "undefined", "\"\\ufffd\"")},
+		{"a challenge member written twice, the second time as a number", fixture(after(challenge, "nonce", `"nonce": 7`), response),
+			memberNameReason("challenge", "duplicate", `"nonce"`)},
+		{"a challenge member written twice, the first time as a number", fixture(after(challenge, "agentDid", `"nonce": 7`), response),
+			memberNameReason("challenge", "duplicate", `"nonce"`)},
+		{"a challenge member written twice, the second time as an object", fixture(after(challenge, "nonce", `"nonce": {"a": 1}`), response),
+			memberNameReason("challenge", "duplicate", `"nonce"`)},
+		{"a challenge member written twice, the second time as an object that repeats a name", fixture(after(challenge, "nonce", `"nonce": {"a": 1, "a": 2}`), response),
+			memberNameReason("challenge", "duplicate", `"nonce"`)},
+		{"a challenge member written once, as an object that repeats a name", fixture(strings.Replace(challenge, memberText(t, challenge, "nonce"), `"nonce": {"a": 1, "a": 2}`, 1), response),
+			memberNameReason("challenge", "duplicate", `"a"`)},
+		{"signedAt written twice, the second time as a number", fixture(challenge, after(response, "signedAt", `"signedAt": 7`)),
+			memberNameReason("response", "duplicate", `"signedAt"`)},
+		{"signedAt holding a number, and another response member written twice", fixture(challenge, strings.Replace(keyIDTwice, memberText(t, response, "signedAt"), `"signedAt": 7`, 1)),
+			memberNameReason("response", "duplicate", `"keyId"`)},
+		{"signedAt holding a number, and an undefined response member", fixture(challenge, strings.Replace(after(response, "keyId", `"x": 1`), memberText(t, response, "signedAt"), `"signedAt": 7`, 1)),
+			memberNameReason("response", "undefined", `"x"`)},
+		{"a challenge that is not an object, and a response member written twice", fixture("7", keyIDTwice),
+			memberNameReason("response", "duplicate", `"keyId"`)},
 		{"before check 3 reads a clock that is not a date-time", strings.Replace(fixture(challenge, agentTwice), clock, `"clockRfc3339": "not-a-time"`, 1),
 			memberNameReason("response", "duplicate", `"agentDid"`)},
 	}

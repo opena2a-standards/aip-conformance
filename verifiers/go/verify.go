@@ -185,6 +185,10 @@ type Fixture struct {
 	ChallengeResponse *ChallengeResponse `json:"challengeResponse,omitempty"`
 	// TrustScoreComposition is set on trustScoreComposition fixtures only.
 	TrustScoreComposition *TrustScoreComposition `json:"trustScoreComposition,omitempty"`
+	// nameDefect is the result memberNameDefect gives the two §5.1 bodies,
+	// nil when it refuses neither. When it is set, ChallengeResponse holds
+	// neither body.
+	nameDefect *result
 }
 
 // ---------------------------------------------------------------------------
@@ -196,9 +200,9 @@ type Fixture struct {
 // member names on its path from the top-level object. parseFixture does not
 // walk their values for repeated member names: inside a body a name written
 // twice is a verdict, which memberNameDefect gives before check 1, not a
-// load error. challengeResponse itself is fixture format, read like the rest
-// of the fixture. The Python verifier's _PROTOCOL_MESSAGES holds the same
-// paths.
+// load error. Nor does it decode them once memberNameDefect refuses one.
+// challengeResponse itself is fixture format, read like the rest of the
+// fixture. The Python verifier's _PROTOCOL_MESSAGES holds the same paths.
 var protocolMessages = [][]string{{"challengeResponse", "challenge"}, {"challengeResponse", "response"}}
 
 // parseFixture decodes a fixture file. A JSON object outside the two §5.1
@@ -217,15 +221,25 @@ var protocolMessages = [][]string{{"challengeResponse", "challenge"}, {"challeng
 // agentBindings entry whose agentDid, algorithm or publicKeyHex is missing or
 // is not a string, and a clockRfc3339 that is not a string, or that a
 // challengeResponse fixture does not write.
+//
+// The member-name rule on the two bodies (memberNameDefect) reads them as
+// written, before the decode. When it refuses one, neither body is decoded:
+// encoding/json fails on a member that is not a string, such as one copy of a
+// repeated name, and that error would hide the REJECT [PARSE_ERROR] result.
 func parseFixture(b []byte) (Fixture, error) {
 	var f Fixture
 	if json.Valid(b) {
 		if member, ok := repeatedMember("", b, protocolMessages); ok {
 			return f, fmt.Errorf("%s: duplicate member name", member)
 		}
+		defect, refused := memberNameDefect(b)
 		b = exactMembers(b, reflect.TypeOf(f))
 		if err := checkVerifierState(b); err != nil {
 			return f, err
+		}
+		if refused {
+			f.nameDefect = &defect
+			b = withoutMembers(b, protocolMessages)
 		}
 	}
 	err := json.Unmarshal(b, &f)
@@ -575,6 +589,28 @@ func exactMembers(raw json.RawMessage, t reflect.Type) json.RawMessage {
 	return raw
 }
 
+// withoutMembers returns raw without the member at each path in paths, the
+// member names that lead to it from raw. A value on a path that is not a JSON
+// object is returned unchanged. Each path in paths holds at least one name.
+func withoutMembers(raw json.RawMessage, paths [][]string) json.RawMessage {
+	members, ok := objectMembers(raw)
+	if !ok {
+		return raw
+	}
+	var kept []objectMember
+	for _, m := range members {
+		rest, named := skipRest(paths, m.name)
+		if named {
+			continue
+		}
+		if len(rest) > 0 {
+			m.value = withoutMembers(m.value, rest)
+		}
+		kept = append(kept, m)
+	}
+	return encodeObject(kept)
+}
+
 // memberName is the JSON member name encoding/json decodes into field, and
 // whether it decodes into field at all.
 func memberName(field reflect.StructField) (string, bool) {
@@ -674,7 +710,8 @@ func fieldNames(t reflect.Type) map[string]bool {
 }
 
 // memberNameDefect applies the AIP §5.1.4 rule on the member names of the
-// two §5.1 bodies in the fixture text raw, which runs before check 1. First
+// two §5.1 bodies in the fixture text raw, which runs before check 1 and
+// before the bodies are decoded, so whatever the values they hold. First
 // the duplicate test: no JSON object in the challenge body, then in the
 // response body, writes one member name twice (repeatedBodyMember). Then the
 // defined-name test: each member of the challenge body, then of the response
@@ -1375,8 +1412,10 @@ func runFixture(w io.Writer, path string, read func(string) ([]byte, error)) boo
 		return false
 	}
 
-	r, refused := memberNameDefect(b)
-	if !refused {
+	var r result
+	if f.nameDefect != nil {
+		r = *f.nameDefect
+	} else {
 		r = verifyChallengeResponse(f.ChallengeResponse, f.VerifierState)
 	}
 	if r.fixtureError != "" {
