@@ -17,6 +17,14 @@ fail (exit code 1). Inside them, before check 1, a JSON object that writes
 one member name twice, or a body member whose name AIP §5.1.1 or §5.1.2
 does not give that body, is REJECT [PARSE_ERROR] (_member_name_defect).
 
+A fixture file holding bytes that are not UTF-8, or a string value holding
+an unpaired surrogate escape such as \\ud800, is not Unicode text and fails
+to load, whatever the member. The line names the first one by its byte
+offset in the file, counted from 0, as the Go verifier prints it:
+
+    parse error: invalid UTF-8 at byte offset 1923
+    parse error: unpaired surrogate escape \\ud800 at byte offset 1923
+
 A file whose top-level value is not a JSON object fails to load. A
 challengeResponse fixture whose verifierState is missing or is not an
 object, a fixture of another fixtureType whose verifierState is neither an
@@ -522,6 +530,17 @@ _AGENT_BINDING_MEMBERS = ("agentDid", "algorithm", "publicKeyHex")
 # one name to it; _repeated_member compares and names members the same way.
 _UNPAIRED_SURROGATE = re.compile("[\ud800-\udfff]")
 
+# What _unpaired_surrogate reads in a JSON text: a double quote, with the
+# colon after it (group 1) when it closes a member name, or an escape. A high
+# surrogate escape directly followed by a low one is matched as one pair;
+# group 2 is a surrogate escape that is not part of a pair.
+_QUOTE_OR_ESCAPE = re.compile(
+    r'"([ \t\r\n]*:)?'
+    r"|\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}"
+    r"|(\\u[dD][89a-fA-F][0-9a-fA-F]{2})"
+    r"|\\."
+)
+
 
 class _JSONObject(dict):
     """A JSON object as load_fixture reads it: the dict json.loads builds, in
@@ -603,17 +622,45 @@ def _member_path(label: str, keys: List[Any]) -> str:
     return path
 
 
+def _unpaired_surrogate(text: str) -> Optional[Tuple[str, int]]:
+    """The first unpaired surrogate escape in a string value of the valid
+    JSON text, as written, and its byte offset in the text encoded as UTF-8,
+    or None. An escape in a member name is not returned: the member-name
+    rules read it as U+FFFD in both verifiers (_UNPAIRED_SURROGATE). The Go
+    verifier's unpairedSurrogate returns the same escape."""
+    in_string = False
+    first = None  # the first unpaired escape of the string being read
+    for m in _QUOTE_OR_ESCAPE.finditer(text):
+        if m[2]:
+            first = first or m
+        elif m[0][0] == '"':
+            if in_string and first and not m[1]:
+                return first[0], len(text[: first.start()].encode("utf-8"))
+            in_string, first = not in_string, None
+    return None
+
+
 def load_fixture(path: Path) -> dict:
     """Reads a fixture file as UTF-8, as the Go verifier reads it, not in
-    the locale's encoding. A JSON object outside the two §5.1 bodies that
-    writes one member name twice raises ValueError naming the member: the
+    the locale's encoding. A file that is not UTF-8, and a string value that
+    holds an unpaired surrogate escape, raises ValueError naming its byte
+    offset: the Go verifier's encoding/json would decode each to U+FFFD, and
+    json.loads would keep the surrogate. A JSON object outside the two §5.1
+    bodies that writes one member name twice raises ValueError naming the member: the
     verifier state, expected outcome or body it carries has no single
     reading, and json.loads would keep the later copy alone where the Go
     verifier's encoding/json keeps a member the later copy omits. Members are
     read under their exact names, as the Go verifier reads them. A file whose
     top-level value is not a JSON object raises ValueError naming the value's
     JSON type."""
-    f = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_JSONObject.from_pairs)
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"invalid UTF-8 at byte offset {e.start}") from None
+    f = json.loads(text, object_pairs_hook=_JSONObject.from_pairs)
+    unpaired = _unpaired_surrogate(text)
+    if unpaired is not None:
+        raise ValueError(f"unpaired surrogate escape {unpaired[0]} at byte offset {unpaired[1]}")
     repeated = _repeated_member("", f, _PROTOCOL_MESSAGES)
     if repeated is not None:
         raise ValueError(f"{_quote_ascii(repeated)}: duplicate member name")
