@@ -39,6 +39,11 @@ offset in the file, counted from 0, as the Go verifier prints it:
     parse error: invalid UTF-8 at byte offset 1923
     parse error: unpaired surrogate escape \\ud800 at byte offset 1923
 
+A file holding NaN, Infinity or -Infinity as a value, in any member, is not
+RFC 8259 JSON and fails to load, with the line the Go verifier prints:
+
+    parse error: invalid character 'N' looking for beginning of value
+
 A file whose top-level value is not a JSON object fails to load. A
 challengeResponse fixture whose verifierState is missing or is not an
 object, a fixture of another fixtureType whose verifierState is neither an
@@ -689,12 +694,29 @@ def _unpaired_surrogate(text: str) -> Optional[Tuple[str, int]]:
     return None
 
 
+# The numbers RFC 8259 does not define that json.loads reads all the same, each
+# with the error the Go verifier's encoding/json gives for it.
+_NON_JSON_NUMBERS = {
+    "NaN": "invalid character 'N' looking for beginning of value",
+    "Infinity": "invalid character 'I' looking for beginning of value",
+    "-Infinity": "invalid character 'I' in numeric literal",
+}
+
+
+def _refuse_non_json_number(literal: str) -> None:
+    """The parse_constant hook of load_fixture: json.loads calls it with each
+    NaN, Infinity or -Infinity it reads as a value."""
+    raise ValueError(_NON_JSON_NUMBERS[literal])
+
+
 def load_fixture(path: Path) -> dict:
     """Reads a fixture file as UTF-8, as the Go verifier reads it, not in
     the locale's encoding. A file that is not UTF-8, and a string value that
     holds an unpaired surrogate escape, raises ValueError naming its byte
     offset: the Go verifier's encoding/json would decode each to U+FFFD, and
-    json.loads would keep the surrogate. A JSON object outside the two §5.1
+    json.loads would keep the surrogate. A NaN, Infinity or -Infinity, which
+    json.loads would read as a number, is not RFC 8259 JSON and raises
+    ValueError with the Go verifier's error for it. A JSON object outside the two §5.1
     bodies that writes one member name twice raises ValueError naming the member: the
     verifier state, expected outcome or body it carries has no single
     reading, and json.loads would keep the later copy alone where the Go
@@ -706,7 +728,7 @@ def load_fixture(path: Path) -> dict:
         text = path.read_bytes().decode("utf-8")
     except UnicodeDecodeError as e:
         raise ValueError(f"invalid UTF-8 at byte offset {e.start}") from None
-    f = json.loads(text, object_pairs_hook=_JSONObject.from_pairs)
+    f = json.loads(text, object_pairs_hook=_JSONObject.from_pairs, parse_constant=_refuse_non_json_number)
     unpaired = _unpaired_surrogate(text)
     if unpaired is not None:
         raise ValueError(f"unpaired surrogate escape {unpaired[0]} at byte offset {unpaired[1]}")

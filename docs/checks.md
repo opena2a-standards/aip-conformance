@@ -159,6 +159,17 @@ offset of the case for `N`:
 | `challenge.challenge` holding `\ud800` and `response.challenge` holding `\udbff` | `parse error: unpaired surrogate escape \ud800 at byte offset N` |
 | a string holding the byte `0xFF` | `parse error: invalid UTF-8 at byte offset N` |
 
+Both also refuse to load a fixture file that holds `NaN`, `Infinity` or
+`-Infinity` as a value, in any member: RFC 8259 JSON has no such number. No
+file here pins this rule, so that every file in the repository stays valid
+JSON; the tests build the cases when they run. Both print:
+
+| Value | Line both verifiers print |
+|---|---|
+| `NaN` | `parse error: invalid character 'N' looking for beginning of value` |
+| `Infinity` | `parse error: invalid character 'I' looking for beginning of value` |
+| `-Infinity` | `parse error: invalid character 'I' in numeric literal` |
+
 The `trust-score-measured-at-included-weight-0.50` fixture writes no
 `verifierState`. With a `verifierState` member of `0` added, both print
 `fixture error: verifierState: a number, not an object`; with one of `null`

@@ -1332,6 +1332,34 @@ func TestNonASCIIFieldGetsThePythonVerdict(t *testing.T) {
 	}
 }
 
+// TestNonJSONNumberIsALoadError: a fixture holding NaN, Infinity or -Infinity
+// as a value is not RFC 8259 JSON and fails to load.
+// ../../tests/test_python_verifier_json.py builds the same cases and expects
+// the same lines of the Python verifier.
+func TestNonJSONNumberIsALoadError(t *testing.T) {
+	raw, err := fs.ReadFile(aipconformance.Fixtures, embeddedFixtureDir+"/challenge-response-valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ literal, problem string }{
+		{"NaN", "invalid character 'N' looking for beginning of value"},
+		{"Infinity", "invalid character 'I' looking for beginning of value"},
+		{"-Infinity", "invalid character 'I' in numeric literal"},
+	} {
+		for _, text := range []string{
+			tc.literal,
+			appendMember(t, string(raw), `"note": `+tc.literal),
+			appendMember(t, string(raw), `"note": [{"a": `+tc.literal+`}]`),
+			appendMember(t, string(raw), `"a": 1, "a": `+tc.literal),
+		} {
+			path, code, out := runText(t, text)
+			if want := failBlock(path, "parse error: "+tc.problem); code != 1 || out != want {
+				t.Errorf("%s: exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", tc.literal, code, out, want)
+			}
+		}
+	}
+}
+
 // TestFixtureThatIsNotUnicodeIsALoadError: a fixture file holding bytes that
 // are not UTF-8, or a string value holding an unpaired surrogate escape, fails
 // to load with a line giving the byte offset of the first one. A surrogate
