@@ -230,7 +230,7 @@ func parseFixture(b []byte) (Fixture, error) {
 	var f Fixture
 	if json.Valid(b) {
 		if member, ok := repeatedMember("", b, protocolMessages); ok {
-			return f, fmt.Errorf("%s: duplicate member name", member)
+			return f, fmt.Errorf("%s: duplicate member name", strconv.QuoteToASCII(member))
 		}
 		defect, refused := memberNameDefect(b)
 		b = exactMembers(b, reflect.TypeOf(f))
@@ -1246,13 +1246,13 @@ func verifyChallengeResponse(cr *ChallengeResponse, vs VerifierState) result {
 }
 
 // quotedKey is the part of a key the UNTRUSTED_KEY reason quotes: its first
-// 16 bytes, or the whole key when it is shorter, such as a bound publicKeyHex
-// of "abc" or "".
+// 16 characters, or the whole key when it is shorter, such as a bound
+// publicKeyHex of "abc" or "", written as strconv.QuoteToASCII writes it.
 func quotedKey(key string) string {
-	if len(key) > 16 {
-		return key[:16]
+	if r := []rune(key); len(r) > 16 {
+		key = string(r[:16])
 	}
-	return key
+	return strconv.QuoteToASCII(key)
 }
 
 func trustedIssuer(vs VerifierState, issuerDID string) bool {
@@ -1404,7 +1404,7 @@ func runFixture(w io.Writer, path string, read func(string) ([]byte, error)) boo
 		return runComposition(w, path, f)
 	}
 	if f.FixtureType != "challengeResponse" {
-		fmt.Fprintf(w, "SKIP  %s\n       fixtureType=%s (this verifier handles challengeResponse and trustScoreComposition)\n", path, f.FixtureType)
+		fmt.Fprintf(w, "SKIP  %s\n       fixtureType=%s (this verifier handles challengeResponse and trustScoreComposition)\n", path, strconv.QuoteToASCII(f.FixtureType))
 		return true
 	}
 	if f.ChallengeResponse == nil {
@@ -1440,8 +1440,8 @@ func runFixture(w io.Writer, path string, read func(string) ([]byte, error)) boo
 		return false
 	}
 	if expected == "REJECT" && f.Expected.ReasonContains != "" && !strings.Contains(strings.ToLower(r.reason), strings.ToLower(f.Expected.ReasonContains)) {
-		fmt.Fprintf(w, "FAIL  %s\n       expected reason to contain: %q\n       observed reason: %s\n",
-			path, f.Expected.ReasonContains, r.reason)
+		fmt.Fprintf(w, "FAIL  %s\n       expected reason to contain: %s\n       observed reason: %s\n",
+			path, strconv.QuoteToASCII(f.Expected.ReasonContains), r.reason)
 		return false
 	}
 

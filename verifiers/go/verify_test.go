@@ -309,7 +309,7 @@ func TestRepeatedWrapperMemberIsALoadError(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			code := run([]string{path}, &stdout, &stderr)
-			want := "FAIL  " + path + "\n       parse error: " + tc.member + ": duplicate member name\n\nsummary: 0 pass, 1 fail (1 fixtures)\n"
+			want := "FAIL  " + path + "\n       parse error: " + strconv.QuoteToASCII(tc.member) + ": duplicate member name\n\nsummary: 0 pass, 1 fail (1 fixtures)\n"
 			if code != 1 || stdout.String() != want || stderr.Len() != 0 {
 				t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s\nwant exit 1, stdout:\n%s", code, &stdout, &stderr, want)
 			}
@@ -464,7 +464,7 @@ func TestShortOrMissingBoundKeyFailsItsFixtureAndTheRunGoesOn(t *testing.T) {
 	mismatch := func(quoted string) string {
 		return "       expected: ACCEPT\n" +
 			"       observed: REJECT[UNTRUSTED_KEY: response.publicKey does not match bound key for agentDid \"" + agent +
-			"\" (got " + key[:16] + "..., bound is " + quoted + "...)]\n"
+			"\" (got \"" + key[:16] + "\"..., bound is \"" + quoted + "\"...)]\n"
 	}
 
 	dir := t.TempDir()
@@ -1100,7 +1100,7 @@ func TestChecksReadTheChallengeBody(t *testing.T) {
 		{"another agent answers under its own key and DID", ChallengeResponse{cb, probeAnswer(cb, b, b.did, nil)}, state(trusted, a, b),
 			"SIGNATURE_INVALID", echoMismatch("agentDid", b.did, a.did)},
 		{"another agent's key echoes the challenged agent's DID", ChallengeResponse{cb, probeAnswer(cb, b, a.did, nil)}, state(trusted, a, b),
-			"UNTRUSTED_KEY", fmt.Sprintf("response.publicKey does not match bound key for agentDid \"%s\" (got %s..., bound is %s...)",
+			"UNTRUSTED_KEY", fmt.Sprintf("response.publicKey does not match bound key for agentDid \"%s\" (got \"%s\"..., bound is \"%s\"...)",
 				a.did, hex.EncodeToString(b.publicKey())[:16], hex.EncodeToString(a.publicKey())[:16])},
 		{"the challenged agent has no binding", ChallengeResponse{cb, probeAnswer(cb, a, a.did, nil)}, state(trusted, b),
 			"UNTRUSTED_KEY", "challenge.agentDid \"" + a.did + "\" has no agentBinding in verifierState"},
@@ -1359,7 +1359,7 @@ func TestRepeatedChallengeResponseMemberIsALoadError(t *testing.T) {
 	for _, tc := range repeats {
 		t.Run(tc.name, func(t *testing.T) {
 			path, code, out := runText(t, tc.doc)
-			if want := failBlock(path, "parse error: "+tc.member+": duplicate member name"); code != 1 || out != want {
+			if want := failBlock(path, "parse error: "+strconv.QuoteToASCII(tc.member)+": duplicate member name"); code != 1 || out != want {
 				t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, out, want)
 			}
 		})
@@ -2183,7 +2183,7 @@ func TestVerifierStateOfAnotherFixtureTypeThatIsNotAnObjectOrNullIsAFixtureError
 
 	t.Run("verifierState null in a fixture of a type this verifier skips", func(t *testing.T) {
 		path, code, out := runText(t, withState(otherType, "null"))
-		want := "SKIP  " + path + "\n       fixtureType=otherType (this verifier handles challengeResponse and trustScoreComposition)\n" +
+		want := "SKIP  " + path + "\n       fixtureType=\"otherType\" (this verifier handles challengeResponse and trustScoreComposition)\n" +
 			"\nsummary: 1 pass, 0 fail (1 fixtures)\n"
 		if code != 0 || out != want {
 			t.Errorf("exit %d, stdout:\n%s\nwant exit 0, stdout:\n%s", code, out, want)
@@ -2196,8 +2196,8 @@ func TestVerifierStateOfAnotherFixtureTypeThatIsNotAnObjectOrNullIsAFixtureError
 // counts as a pass, with one line that writes the fixtureType as
 // encoding/json decodes it into a string: a fixture with no fixtureType
 // member, one whose fixtureType is null and one that writes FixtureType in
-// its place each print the empty string, as does fixtureType "", and
-// fixtureType "otherType" prints otherType. The cases are built from the
+// its place each print the empty string "", as does fixtureType "", and
+// fixtureType "otherType" prints "otherType". The cases are built from the
 // valid fixture. ../python/test_verify.py builds the same cases and expects
 // the same lines.
 func TestSkipLineWritesTheFixtureTypeAsDecoded(t *testing.T) {
@@ -2227,10 +2227,82 @@ func TestSkipLineWritesTheFixtureTypeAsDecoded(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path, code, out := runText(t, tc.doc)
-			want := "SKIP  " + path + "\n       fixtureType=" + tc.fixtureType +
+			want := "SKIP  " + path + "\n       fixtureType=" + strconv.QuoteToASCII(tc.fixtureType) +
 				" (this verifier handles challengeResponse and trustScoreComposition)\n\nsummary: 1 pass, 0 fail (1 fixtures)\n"
 			if code != 0 || out != want {
 				t.Errorf("exit %d, stdout:\n%s\nwant exit 0, stdout:\n%s", code, out, want)
+			}
+		})
+	}
+}
+
+// TestFixtureValueHoldingALineFeedStaysOnOneLine: a bound publicKeyHex, a
+// repeated member name, a reasonContains and a fixtureType that each hold a
+// line feed are written escaped, so the output holds no line the value
+// started. A bound publicKeyHex is cut to its first 16 characters before it
+// is escaped. ../python/test_verify.py builds the same cases and expects the
+// same lines.
+func TestFixtureValueHoldingALineFeedStaysOnOneLine(t *testing.T) {
+	raw, err := fs.ReadFile(aipconformance.Fixtures, embeddedFixtureDir+"/challenge-response-valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(raw)
+	const forged = `"\nPASS  forged \u00e90123456789"`
+	replaced := func(from, to string) string {
+		t.Helper()
+		if !strings.Contains(doc, from) {
+			t.Fatalf("the fixture does not write %s", from)
+		}
+		return strings.Replace(doc, from, to, 1)
+	}
+	var fixture Fixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := base64.RawStdEncoding.DecodeString(fixture.ChallengeResponse.Response.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// withBound is doc with the bound entry's publicKeyHex, the first one
+	// after agentBindings, written as value.
+	withBound := func(value string) string {
+		t.Helper()
+		before, after, ok := strings.Cut(doc, `"agentBindings"`)
+		key := `"publicKeyHex": "` + hex.EncodeToString(pub) + `"`
+		if !ok || !strings.Contains(after, key) {
+			t.Fatalf("the fixture does not write %s under agentBindings", key)
+		}
+		return before + `"agentBindings"` + strings.Replace(after, key, `"publicKeyHex": `+value, 1)
+	}
+	mismatch := fmt.Sprintf(`response.publicKey does not match bound key for agentDid "%s" (got "%s"..., bound is "\nPASS  forged \u00e90"...)`,
+		fixture.ChallengeResponse.Challenge.AgentDID, hex.EncodeToString(pub)[:16])
+	expect := func(expected string) string {
+		return replaced(`"verifyResult": "ACCEPT"`, expected)
+	}
+
+	cases := []struct {
+		name, doc string
+		lines     []string // the block, with %s for the path
+	}{
+		{"bound publicKeyHex", withBound(forged), []string{
+			"FAIL  %s", "       expected: ACCEPT", "       observed: REJECT[UNTRUSTED_KEY: " + mismatch + "]"}},
+		{"repeated member name", appendMember(t, appendMember(t, doc, forged+`: 1`), forged+`: 2`), []string{
+			"FAIL  %s", `       parse error: "\nPASS  forged \u00e90123456789": duplicate member name`}},
+		{"reasonContains", strings.Replace(withBound(`"abc"`), `"verifyResult": "ACCEPT"`,
+			`"verifyResult": "REJECT", "reasonContains": `+forged, 1), []string{
+			"FAIL  %s", `       expected reason to contain: "\nPASS  forged \u00e90123456789"`,
+			fmt.Sprintf(`       observed reason: response.publicKey does not match bound key for agentDid "%s" (got "%s"..., bound is "abc"...)`,
+				fixture.ChallengeResponse.Challenge.AgentDID, hex.EncodeToString(pub)[:16])}},
+		{"fixtureType", strings.Replace(expect(`"verifyResult": "ACCEPT"`), memberText(t, doc, "fixtureType"), `"fixtureType": `+forged, 1), []string{
+			"SKIP  %s", `       fixtureType="\nPASS  forged \u00e90123456789" (this verifier handles challengeResponse and trustScoreComposition)`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path, _, out := runText(t, tc.doc)
+			block, _, _ := strings.Cut(out, "\n\nsummary: ")
+			if want := fmt.Sprintf(strings.Join(tc.lines, "\n"), path); block != want {
+				t.Errorf("stdout:\n%s\nwant the block:\n%s", out, want)
 			}
 		})
 	}
@@ -2290,8 +2362,8 @@ func TestExpectedCompositionThatContradictsTheVerdictFails(t *testing.T) {
 // loadErrorLines is the line both verifiers print for each fixture under
 // fixtures/load-errors/; ../python/test_verify.py holds the same lines.
 var loadErrorLines = map[string]string{
-	"challenge-response-repeated-challenge.json":       "parse error: challengeResponse.challenge: duplicate member name",
-	"challenge-response-repeated-response.json":        "parse error: challengeResponse.response: duplicate member name",
+	"challenge-response-repeated-challenge.json":       `parse error: "challengeResponse.challenge": duplicate member name`,
+	"challenge-response-repeated-response.json":        `parse error: "challengeResponse.response": duplicate member name`,
 	"verifier-state-agent-bindings-not-an-array.json":  "fixture error: verifierState.agentBindings: an object, not an array",
 	"verifier-state-seen-nonces-not-an-array.json":     "fixture error: verifierState.seenNonces: a number, not an array",
 	"verifier-state-trusted-issuers-not-an-array.json": "fixture error: verifierState.trustedIssuers: a string, not an array",

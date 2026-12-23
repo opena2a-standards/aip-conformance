@@ -191,7 +191,7 @@ class RepeatedWrapperMemberTest(unittest.TestCase):
                 path, code, out, err = run_text(text)
                 self.assertEqual(
                     out,
-                    f"FAIL  {path}\n       parse error: {member}: duplicate member name\n\n"
+                    f"FAIL  {path}\n       parse error: {verify._quote_ascii(member)}: duplicate member name\n\n"
                     "summary: 0 pass, 1 fail (1 fixtures)\n",
                 )
                 self.assertEqual(err, "")
@@ -208,7 +208,7 @@ class RepeatedWrapperMemberTest(unittest.TestCase):
         member = "note" + "[0]" * depth + ".a"
         self.assertEqual(
             out,
-            f"FAIL  {path}\n       parse error: {member}: duplicate member name\n\n"
+            f"FAIL  {path}\n       parse error: {verify._quote_ascii(member)}: duplicate member name\n\n"
             "summary: 0 pass, 1 fail (1 fixtures)\n",
         )
         self.assertEqual(err, "")
@@ -927,7 +927,7 @@ class ChallengeBodyChecksTest(unittest.TestCase):
                 cb, probe_answer(cb, b, a.did), state(trusted, a, b),
                 "UNTRUSTED_KEY",
                 f"response.publicKey does not match bound key for agentDid \"{a.did}\" "
-                f"(got {b.public.hex()[:16]}..., bound is {a.public.hex()[:16]}...)",
+                f"(got \"{b.public.hex()[:16]}\"..., bound is \"{a.public.hex()[:16]}\"...)",
             ),
             (
                 "the challenged agent has no binding",
@@ -1217,7 +1217,7 @@ class RepeatedChallengeResponseMemberTest(unittest.TestCase):
         for name, text, member in repeats:
             with self.subTest(name):
                 path, code, out, err = run_text(text)
-                self.assertEqual(out, fail_block(path, f"parse error: {member}: duplicate member name"))
+                self.assertEqual(out, fail_block(path, f"parse error: {verify._quote_ascii(member)}: duplicate member name"))
                 self.assertEqual(err, "")
                 self.assertEqual(code, 1)
 
@@ -2257,7 +2257,7 @@ class VerifierStateObjectTest(unittest.TestCase):
             path, code, out, err = run_text(with_state(other_type, "null"))
             self.assertEqual(
                 out,
-                f"SKIP  {path}\n       fixtureType=otherType (this verifier handles challengeResponse and trustScoreComposition)\n"
+                f"SKIP  {path}\n       fixtureType=\"otherType\" (this verifier handles challengeResponse and trustScoreComposition)\n"
                 + "\nsummary: 1 pass, 0 fail (1 fixtures)\n",
             )
             self.assertEqual(err, "")
@@ -2270,8 +2270,8 @@ class SkipLineTest(unittest.TestCase):
     that writes the fixtureType as the Go verifier's encoding/json reads it
     into a string: a fixture with no fixtureType member, one whose
     fixtureType is null and one that writes FixtureType in its place each
-    print the empty string, as does fixtureType "", and fixtureType
-    "otherType" prints otherType. The cases are built from the valid
+    print the empty string "", as does fixtureType "", and fixtureType
+    "otherType" prints "otherType". The cases are built from the valid
     fixture. ../go/verify_test.go builds the same cases and expects the same
     lines."""
 
@@ -2294,12 +2294,68 @@ class SkipLineTest(unittest.TestCase):
                 path, code, out, err = run_text(fixture)
                 self.assertEqual(
                     out,
-                    f"SKIP  {path}\n       fixtureType={fixture_type} "
+                    f"SKIP  {path}\n       fixtureType={verify._quote_ascii(fixture_type)} "
                     "(this verifier handles challengeResponse and trustScoreComposition)\n\n"
                     "summary: 1 pass, 0 fail (1 fixtures)\n",
                 )
                 self.assertEqual(err, "")
                 self.assertEqual(code, 0)
+
+
+class LineFeedInFixtureValueTest(unittest.TestCase):
+    """A bound publicKeyHex, a repeated member name, a reasonContains and a
+    fixtureType that each hold a line feed are written escaped, so the output
+    holds no line the value started. A bound publicKeyHex is cut to its first
+    16 characters before it is escaped. ../go/verify_test.go builds the same
+    cases and expects the same lines."""
+
+    def test_value_holding_a_line_feed_stays_on_one_line(self) -> None:
+        text = VALID.read_text(encoding="utf-8")
+        forged = '"\\nPASS  forged \\u00e90123456789"'
+        written = r'"\nPASS  forged \u00e90123456789"'
+        fixture = json.loads(text)
+        did = fixture["challengeResponse"]["challenge"]["agentDid"]
+        pub = base64.b64decode(fixture["challengeResponse"]["response"]["publicKey"] + "=").hex()
+        got = pub[:16]
+        # The bound entry's publicKeyHex is the first one after agentBindings.
+        before, found, after = text.partition('"agentBindings"')
+        key = f'"publicKeyHex": "{pub}"'
+        self.assertIn(key, after)
+
+        def with_bound(value: str) -> str:
+            return before + found + after.replace(key, '"publicKeyHex": ' + value, 1)
+
+        accept = '"verifyResult": "ACCEPT"'
+        mismatch = f'response.publicKey does not match bound key for agentDid "{did}" (got "{got}"..., bound is '
+        cases = [
+            (
+                "bound publicKeyHex",
+                with_bound(forged),
+                ["FAIL  {}", "       expected: ACCEPT",
+                 "       observed: REJECT[UNTRUSTED_KEY: " + mismatch + r'"\nPASS  forged \u00e90"...)]'],
+            ),
+            (
+                "repeated member name",
+                append_member(append_member(text, forged + ": 1"), forged + ": 2"),
+                ["FAIL  {}", f"       parse error: {written}: duplicate member name"],
+            ),
+            (
+                "reasonContains",
+                with_bound('"abc"').replace(
+                    accept, '"verifyResult": "REJECT", "reasonContains": ' + forged, 1),
+                ["FAIL  {}", f"       expected reason to contain: {written}",
+                 "       observed reason: " + mismatch + '"abc"...)'],
+            ),
+            (
+                "fixtureType",
+                text.replace(member_text(text, "fixtureType"), '"fixtureType": ' + forged, 1),
+                ["SKIP  {}", f"       fixtureType={written} (this verifier handles challengeResponse and trustScoreComposition)"],
+            ),
+        ]
+        for name, doc, lines in cases:
+            with self.subTest(name):
+                path, _, out, _ = run_text(doc)
+                self.assertEqual(out.partition("\n\nsummary: ")[0], "\n".join(lines).replace("{}", str(path), 1))
 
 
 class ExpectedCompositionTest(unittest.TestCase):
@@ -2345,8 +2401,8 @@ class ExpectedCompositionTest(unittest.TestCase):
 # The line both verifiers print for each fixture under fixtures/load-errors/;
 # ../go/verify_test.go holds the same lines.
 LOAD_ERROR_LINES = {
-    "challenge-response-repeated-challenge.json": "parse error: challengeResponse.challenge: duplicate member name",
-    "challenge-response-repeated-response.json": "parse error: challengeResponse.response: duplicate member name",
+    "challenge-response-repeated-challenge.json": 'parse error: "challengeResponse.challenge": duplicate member name',
+    "challenge-response-repeated-response.json": 'parse error: "challengeResponse.response": duplicate member name',
     "verifier-state-agent-bindings-not-an-array.json": "fixture error: verifierState.agentBindings: an object, not an array",
     "verifier-state-seen-nonces-not-an-array.json": "fixture error: verifierState.seenNonces: a number, not an array",
     "verifier-state-trusted-issuers-not-an-array.json": "fixture error: verifierState.trustedIssuers: a string, not an array",
