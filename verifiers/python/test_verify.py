@@ -47,6 +47,7 @@ import time
 import tracemalloc
 import unittest
 from datetime import datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -62,6 +63,9 @@ COMPOSITION = FIXTURES / "trust-score-measured-at-included-weight-0.50.json"
 UNSCORED = FIXTURES / "trust-score-unscored-zero-event-agent.json"
 LOAD_ERRORS = FIXTURES / "load-errors"
 AGENT_BOUND_KEY = FIXTURES.parent / "vectors" / "agent-bound-key.json"
+# The table of pinned §6.1 scores both verifiers' unit tests read;
+# ../go/verify_test.go reads the same file.
+SCORE_ROUNDING_TABLE = Path(__file__).resolve().parent.parent / "testdata" / "trust-score-rounding.json"
 
 # The local time zones the time-zone tests run under, each with its UTC
 # offset in hours on 2026-05-28: UTC, a zone behind it and a zone ahead of it.
@@ -2290,6 +2294,75 @@ class LoadErrorFixturesTest(unittest.TestCase):
         )
         self.assertEqual(err, "")
         self.assertEqual(code, 1)
+
+
+
+class ScoreRoundingTest(unittest.TestCase):
+    """A composite on a rounding tie is rounded once, to four decimals, the
+    tie going away from zero, in exact decimal arithmetic, so both verifiers
+    publish the same score for the same factor values. Before the rule was
+    written down, the Go verifier rounded a binary floating-point composite
+    half away from zero and this one half to even, and the two disagreed on
+    the 0.49985 and 0.66765 cases of the shared table."""
+
+    def test_table(self) -> None:
+        """Each case of the shared table is run as a fixture twice: with its
+        pinned expectation, which passes with the pinned observed text, and
+        with rejectedScore as the expected score, which fails with the same
+        observed text."""
+        cases = json.loads(SCORE_ROUNDING_TABLE.read_text(encoding="utf-8"))["cases"]
+        self.assertTrue(cases)
+
+        def fixture(expected: dict, payload: dict) -> str:
+            return json.dumps({
+                "name": "score-rounding",
+                "fixtureType": "trustScoreComposition",
+                "expected": expected,
+                "trustScoreComposition": payload,
+            }) + "\n"
+
+        for case in cases:
+            with self.subTest(case["name"]):
+                observed = f"\n       observed: {case['observed']}\n\nsummary: "
+                path, code, out, err = run_text(fixture(case["expected"], case["trustScoreComposition"]))
+                self.assertTrue(out.startswith(f"PASS  {path}\n"), out)
+                self.assertTrue(out.endswith(observed + "1 pass, 0 fail (1 fixtures)\n"), out)
+                self.assertEqual(err, "")
+                self.assertEqual(code, 0)
+
+                rejected = json.loads(json.dumps(case["expected"]))
+                self.assertNotEqual(rejected["composition"]["score"], case["rejectedScore"])
+                rejected["composition"]["score"] = case["rejectedScore"]
+                path, code, out, err = run_text(fixture(rejected, case["trustScoreComposition"]))
+                self.assertTrue(out.startswith(f"FAIL  {path}\n"), out)
+                self.assertTrue(out.endswith(observed + "0 pass, 1 fail (1 fixtures)\n"), out)
+                self.assertEqual(err, "")
+                self.assertEqual(code, 1)
+
+    def test_round4(self) -> None:
+        """_round4 gives a value in ten-thousandths to the nearest whole one,
+        a tie going away from zero, and _fixed4 writes that with four
+        decimals. ../go/verify_test.go pins the same values."""
+        for value, want in (
+            ("0.49985", "0.4999"),
+            ("0.49975", "0.4998"),
+            ("0.499849999999999999999", "0.4998"),
+            ("0.49995", "0.5000"),
+            ("0.99995", "1.0000"),
+            ("0.00005", "0.0001"),
+            ("0.00004", "0.0000"),
+            ("0", "0.0000"),
+            ("-0.00004", "0.0000"),
+            ("-0.49985", "-0.4999"),
+            ("12.34565", "12.3457"),
+            ("1/3", "0.3333"),
+            ("2/3", "0.6667"),
+        ):
+            with self.subTest(value):
+                self.assertEqual(verify._fixed4(verify._round4(Fraction(value))), want)
+        # A JSON number is read as the decimal it writes, not as the binary
+        # fraction nearest it, which for 0.30005 lies below the tie.
+        self.assertEqual(verify._fixed4(verify._round4(verify._decimal_value(0.30005))), "0.3001")
 
 
 if __name__ == "__main__":

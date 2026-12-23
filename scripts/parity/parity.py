@@ -7,6 +7,7 @@ fixture set and asserts that all implementations agree per fixture on:
   1. gate status   -- PASS/FAIL against the fixture's pinned `expected` block
   2. verdict       -- ACCEPT vs REJECT
   3. reject category (when REJECT)
+  4. score and included weight (for a §6.1 composition), as printed
 
 The verifiers already self-check against each fixture's `expected` block, so
 a green run of each verifier proves agreement with the pinned oracle. This
@@ -50,6 +51,10 @@ VERIFIERS = {
 BLOCK_RE = re.compile(r"^(PASS|FAIL)\s+(\S+)")
 # `observed: ACCEPT` or `observed: REJECT[CATEGORY: reason]`
 OBSERVED_RE = re.compile(r"^\s*observed:\s+(ACCEPT|UNSCORED|MEASURED|REJECT\[([A-Z_]+))")
+# `score=0.8100` or `score=null`, and `includedWeight=0.8500`, in the observed
+# line of a §6.1 composition.
+SCORE_RE = re.compile(r"\bscore=(\S+?)[\] ]")
+INCLUDED_WEIGHT_RE = re.compile(r"\bincludedWeight=(\S+?)[\] ]")
 
 
 def run_verifier(name: str, spec: dict) -> tuple[int, dict[str, dict]]:
@@ -63,7 +68,10 @@ def run_verifier(name: str, spec: dict) -> tuple[int, dict[str, dict]]:
         m = BLOCK_RE.match(line)
         if m:
             current = Path(m.group(2)).name
-            records[current] = {"gate": m.group(1), "verdict": None, "category": None}
+            records[current] = {
+                "gate": m.group(1), "verdict": None, "category": None,
+                "score": None, "includedWeight": None,
+            }
             continue
         if current is None:
             continue
@@ -71,6 +79,11 @@ def run_verifier(name: str, spec: dict) -> tuple[int, dict[str, dict]]:
         if om:
             if om.group(1) in ("ACCEPT", "UNSCORED", "MEASURED"):
                 records[current]["verdict"] = om.group(1)
+                if om.group(1) != "ACCEPT":
+                    for field, pattern in (("score", SCORE_RE), ("includedWeight", INCLUDED_WEIGHT_RE)):
+                        number = pattern.search(line)
+                        if number:
+                            records[current][field] = number.group(1)
             else:
                 records[current]["verdict"] = "REJECT"
                 records[current]["category"] = om.group(2)
@@ -118,7 +131,7 @@ def main() -> int:
         row = {n: results[n].get(fx) for n in names}
         table[fx] = row
         present = [n for n in names if row[n] is not None]
-        for field in ("gate", "verdict", "category"):
+        for field in ("gate", "verdict", "category", "score", "includedWeight"):
             vals = {n: row[n][field] for n in present}
             if len(set(vals.values())) > 1:
                 divergences.append(f"{fx}: {field} divergence {vals}")
@@ -156,7 +169,7 @@ def main() -> int:
         for d in divergences:
             print(f"  - {d}")
         return 1
-    print("\nPARITY: PASS (all implementations agree on gate, verdict, and category)")
+    print("\nPARITY: PASS (all implementations agree on gate, verdict, category, score and included weight)")
     return 0
 
 

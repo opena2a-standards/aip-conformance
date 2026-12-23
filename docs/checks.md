@@ -132,10 +132,32 @@ state a verifier must reach: `expected.verifyResult` is `MEASURED` or
 verifiers compose the inputs under §6.1: exclusion of no-data factors,
 proportional redistribution, the neutral-imputed ceiling, and the
 unscored state when the included weight is below 0.50 (the section is the
-one home of that threshold). Scores compare at four decimals. A fixture
-whose `scoreStatus` is not `measured` for `MEASURED` or `unscored` for
-`UNSCORED`, or that pins an `unscoredReason` for `MEASURED`, fails on both
-verifiers.
+one home of that threshold). A fixture whose `scoreStatus` is not
+`measured` for `MEASURED` or `unscored` for `UNSCORED`, or that pins an
+`unscoredReason` for `MEASURED`, fails on both verifiers.
+
+Both verifiers do this arithmetic the same way, so equal factor values give
+equal scores and equal verdicts in either language:
+
+- A weight is a whole number of points of 100. A score, a confidence and an
+  expected value are the decimal numbers the fixture writes (`0.49985` is
+  9997/20000, not the binary floating-point number nearest it). A verifier
+  that holds the number as an IEEE 754 double reads back the shortest
+  decimal that parses to that double, which is the number as written for a
+  number of up to 15 significant digits.
+- The sums, the products, the division by the included weight, the
+  comparison with the threshold and the choice of the lower of the two
+  composites are exact, with no rounding on the way.
+- The published score is rounded once, at the end, to four decimals, and a
+  tie goes away from zero: exactly `0.49985` is `0.4999`, and `0.49975` is
+  `0.4998`.
+- The observed score is compared with `expected.composition.score` as a
+  number at four decimals, and both are printed with four decimals.
+
+[`verifiers/testdata/trust-score-rounding.json`](../verifiers/testdata/trust-score-rounding.json)
+pins scores for inputs on and beside a tie, with the text both verifiers
+print; each verifier's unit tests read that one table. It is test data,
+not part of the fixture set.
 
 | Fixture | includedWeight | Expected |
 |---|---|---|

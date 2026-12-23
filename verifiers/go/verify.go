@@ -78,7 +78,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -822,18 +822,64 @@ func (w *bodyWalk) walk() error {
 // AIP §6.1 trust-score composition (MUST match the Python verifier)
 // ---------------------------------------------------------------------------
 
+// The arithmetic of this section is the same in both verifiers and is exact:
+//
+//   - A factor's weight is a whole number of points of 100. A score, a
+//     confidence and an expected value are read as decimalValue reads them.
+//   - Sums, products, the division by the included weight and the comparison
+//     with the threshold are done on exact fractions, with no intermediate
+//     rounding and no binary floating point.
+//   - The composite is rounded once, by round4, to four decimals, a tie going
+//     away from zero: exactly 0.49985 is 0.4999.
+//
+// So equal factor values give equal scores whatever the language, the
+// processor or the order of the factors.
+
 type compositionResult struct {
-	verdict        string // "MEASURED" or "UNSCORED"
-	score          float64
-	includedWeight float64
+	verdict        string   // "MEASURED" or "UNSCORED"
+	score          *big.Int // in ten-thousandths, as round4 returns it; nil when UNSCORED
+	includedWeight *big.Int // in ten-thousandths
 	unscoredReason string
 }
 
-func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+// decimalValue is the decimal number a fixture writes as a JSON number,
+// exactly: the shortest decimal that reads back as the float64 v the number
+// decoded to, which is the number as written when it has 15 significant
+// digits or fewer. 0.49985 is 9997/20000, not the binary fraction nearest
+// it. The Python verifier's _decimal_value reads the same value. v is
+// finite, as every float64 encoding/json decodes is, so SetString reads it.
+func decimalValue(v float64) *big.Rat {
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', -1, 64))
+	return r
+}
 
-// unscoredThreshold is the AIP §6.1 included-weight threshold: below it the
-// agent is unscored. The section is the one home of this number.
-const unscoredThreshold = 0.50
+// round4 is the one rounding of this section: v in ten-thousandths, to the
+// nearest whole one, a tie going away from zero (4998.5 is 4999, -4998.5 is
+// -4999). The Python verifier's _round4 returns the same integer.
+func round4(v *big.Rat) *big.Int {
+	scaled := new(big.Rat).Abs(v)
+	scaled.Mul(scaled, big.NewRat(10000, 1))
+	scaled.Add(scaled, big.NewRat(1, 2))
+	n := new(big.Int).Quo(scaled.Num(), scaled.Denom())
+	if v.Sign() < 0 {
+		n.Neg(n)
+	}
+	return n
+}
+
+// fixed4 writes n ten-thousandths with four decimals: 4999 is 0.4999.
+func fixed4(n *big.Int) string {
+	whole, part := new(big.Int).QuoRem(new(big.Int).Abs(n), big.NewInt(10000), new(big.Int))
+	sign := ""
+	if n.Sign() < 0 {
+		sign = "-"
+	}
+	return fmt.Sprintf("%s%s.%04d", sign, whole, part.Int64())
+}
+
+// unscoredThreshold is the AIP §6.1 included-weight threshold, 0.50: below
+// it the agent is unscored. The section is the one home of this number.
+var unscoredThreshold = big.NewRat(50, 100)
 
 // composeTrustScore applies AIP §6.1 to the fixture's factor inputs. A factor
 // with confidence 0 or no score is excluded and its weight redistributed
@@ -843,31 +889,34 @@ const unscoredThreshold = 0.50
 // When the included weight is below the threshold the agent is unscored: no
 // composite is published (score null), the reason is insufficient_data.
 func composeTrustScore(c *TrustScoreComposition) compositionResult {
-	var weightedSum, includedWeight, excludedWeight float64
+	weightedSum, includedWeight, excludedWeight := new(big.Rat), new(big.Rat), new(big.Rat)
 	for _, f := range c.Factors {
-		w := float64(f.Weight) / 100
+		w := big.NewRat(int64(f.Weight), 100)
 		if f.Confidence <= 0 || f.Score == nil {
-			excludedWeight += w
+			excludedWeight.Add(excludedWeight, w)
 			continue
 		}
-		includedWeight += w
-		weightedSum += w * (*f.Score) * f.Confidence
+		includedWeight.Add(includedWeight, w)
+		term := new(big.Rat).Mul(w, decimalValue(*f.Score))
+		weightedSum.Add(weightedSum, term.Mul(term, decimalValue(f.Confidence)))
 	}
-	if round4(includedWeight) < unscoredThreshold {
+	if includedWeight.Cmp(unscoredThreshold) < 0 {
 		return compositionResult{
 			verdict:        "UNSCORED",
 			includedWeight: round4(includedWeight),
 			unscoredReason: "insufficient_data",
 		}
 	}
-	renormalised := 0.0
-	if includedWeight > 0 {
-		renormalised = weightedSum / includedWeight
+	renormalised := new(big.Rat).Quo(weightedSum, includedWeight)
+	imputed := new(big.Rat).Mul(excludedWeight, big.NewRat(1, 2))
+	imputed.Add(imputed, weightedSum)
+	composite := renormalised
+	if imputed.Cmp(renormalised) < 0 {
+		composite = imputed
 	}
-	imputed := weightedSum + excludedWeight*0.5
 	return compositionResult{
 		verdict:        "MEASURED",
-		score:          round4(math.Min(renormalised, imputed)),
+		score:          round4(composite),
 		includedWeight: round4(includedWeight),
 	}
 }
@@ -880,13 +929,21 @@ func runComposition(w io.Writer, path string, f Fixture) bool {
 	exp := f.Expected.Composition
 	r := composeTrustScore(f.TrustScoreComposition)
 
-	expectedDetail := fmt.Sprintf("%s [scoreStatus=%s", f.Expected.VerifyResult, exp.ScoreStatus)
+	// The expected values are written at four decimals; round4 leaves such a
+	// value as it is.
+	var expectedScore *big.Int
 	if exp.Score != nil {
-		expectedDetail += fmt.Sprintf(" score=%.4f", *exp.Score)
+		expectedScore = round4(decimalValue(*exp.Score))
+	}
+	expectedWeight := round4(decimalValue(exp.IncludedWeight))
+
+	expectedDetail := fmt.Sprintf("%s [scoreStatus=%s", f.Expected.VerifyResult, exp.ScoreStatus)
+	if expectedScore != nil {
+		expectedDetail += " score=" + fixed4(expectedScore)
 	} else {
 		expectedDetail += " score=null"
 	}
-	expectedDetail += fmt.Sprintf(" includedWeight=%.4f", exp.IncludedWeight)
+	expectedDetail += " includedWeight=" + fixed4(expectedWeight)
 	if exp.UnscoredReason != "" {
 		expectedDetail += " unscoredReason=" + exp.UnscoredReason
 	}
@@ -896,20 +953,20 @@ func runComposition(w io.Writer, path string, f Fixture) bool {
 	if r.verdict == "UNSCORED" {
 		observedDetail += "score=null unscoredReason=" + r.unscoredReason
 	} else {
-		observedDetail += fmt.Sprintf("score=%.4f", r.score)
+		observedDetail += "score=" + fixed4(r.score)
 	}
-	observedDetail += fmt.Sprintf(" includedWeight=%.4f]", r.includedWeight)
+	observedDetail += " includedWeight=" + fixed4(r.includedWeight) + "]"
 
 	// scoreStatus is the verdict in lower case, and only an unscored agent has
 	// an unscoredReason: an expected block that says otherwise fails.
 	ok := r.verdict == f.Expected.VerifyResult &&
 		exp.ScoreStatus == strings.ToLower(r.verdict) &&
-		round4(r.includedWeight) == round4(exp.IncludedWeight)
+		r.includedWeight.Cmp(expectedWeight) == 0
 	if ok && r.verdict == "MEASURED" {
-		ok = exp.Score != nil && round4(r.score) == round4(*exp.Score) && exp.UnscoredReason == ""
+		ok = expectedScore != nil && r.score.Cmp(expectedScore) == 0 && exp.UnscoredReason == ""
 	}
 	if ok && r.verdict == "UNSCORED" {
-		ok = exp.Score == nil && (exp.UnscoredReason == "" || exp.UnscoredReason == r.unscoredReason)
+		ok = expectedScore == nil && (exp.UnscoredReason == "" || exp.UnscoredReason == r.unscoredReason)
 	}
 	gate := "PASS"
 	if !ok {

@@ -1,0 +1,786 @@
+{
+  "description": "Pinned AIP §6.1 composite scores for inputs on and beside a rounding tie. Both reference verifiers' unit tests read this one table: each case is the expected and trustScoreComposition members of a trustScoreComposition fixture, the observed text both verifiers must print for it, and rejectedScore, a neighbouring score that both must refuse as the expectation. The expected scores were worked out in exact decimal arithmetic, rounded once to four decimals with a tie going away from zero.",
+  "cases": [
+    {
+      "name": "every factor scores 0.49985: the composite is exactly 0.49985, a tie, and rounds away from zero",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.4999,
+          "includedWeight": 1.0
+        }
+      },
+      "observed": "MEASURED[score=0.4999 includedWeight=1.0000]",
+      "rejectedScore": 0.4998,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": 0.49985,
+            "confidence": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same factors in reverse order",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.4999,
+          "includedWeight": 1.0
+        }
+      },
+      "observed": "MEASURED[score=0.4999 includedWeight=1.0000]",
+      "rejectedScore": 0.4998,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.49985,
+            "confidence": 1
+          },
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.49985,
+            "confidence": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "every factor scores 0.9997 at confidence 0.5: the same tie through the confidence product",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.4999,
+          "includedWeight": 1.0
+        }
+      },
+      "observed": "MEASURED[score=0.4999 includedWeight=1.0000]",
+      "rejectedScore": 0.4998,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": 0.9997,
+            "confidence": 0.5
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": 0.9997,
+            "confidence": 0.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "every factor scores 0.49975: a tie whose even neighbour is the upper one",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.4998,
+          "includedWeight": 1.0
+        }
+      },
+      "observed": "MEASURED[score=0.4998 includedWeight=1.0000]",
+      "rejectedScore": 0.4997,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": 0.49975,
+            "confidence": 1
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": 0.49975,
+            "confidence": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "every factor scores 0.499849: below the tie",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.4998,
+          "includedWeight": 1.0
+        }
+      },
+      "observed": "MEASURED[score=0.4998 includedWeight=1.0000]",
+      "rejectedScore": 0.4999,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": 0.499849,
+            "confidence": 1
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": 0.499849,
+            "confidence": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "every factor scores 0.499851: above the tie",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.4999,
+          "includedWeight": 1.0
+        }
+      },
+      "observed": "MEASURED[score=0.4999 includedWeight=1.0000]",
+      "rejectedScore": 0.4998,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": 0.499851,
+            "confidence": 1
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": 0.499851,
+            "confidence": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "six factors with uptime 0.001: the neutral-imputed ceiling is exactly 0.66765, a tie",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.6677,
+          "includedWeight": 0.85
+        }
+      },
+      "observed": "MEASURED[score=0.6677 includedWeight=0.8500]",
+      "rejectedScore": 0.6676,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.9,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.001,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.8,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 1,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.6,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.75,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": null,
+            "confidence": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "six factors with uptime 0.003: the neutral-imputed ceiling is exactly 0.66795, a tie",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.668,
+          "includedWeight": 0.85
+        }
+      },
+      "observed": "MEASURED[score=0.6680 includedWeight=0.8500]",
+      "rejectedScore": 0.6679,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.9,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.003,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.8,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 1,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.6,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.75,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": null,
+            "confidence": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "six factors with uptime 0.005: the neutral-imputed ceiling is exactly 0.66825, a tie",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.6683,
+          "includedWeight": 0.85
+        }
+      },
+      "observed": "MEASURED[score=0.6683 includedWeight=0.8500]",
+      "rejectedScore": 0.6682,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.9,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.005,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.8,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 1,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.6,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.75,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": null,
+            "confidence": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "three factors scoring 0.12345 at included weight 0.50: the renormalised value is exactly 0.12345, a tie after the division",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.1235,
+          "includedWeight": 0.5
+        }
+      },
+      "observed": "MEASURED[score=0.1235 includedWeight=0.5000]",
+      "rejectedScore": 0.1234,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.12345,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.12345,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.12345,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": null,
+            "confidence": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "six factors with uptime 0.1: the ceiling binds and is no tie (control)",
+      "expected": {
+        "verifyResult": "MEASURED",
+        "composition": {
+          "scoreStatus": "measured",
+          "score": 0.6825,
+          "includedWeight": 0.85
+        }
+      },
+      "observed": "MEASURED[score=0.6825 includedWeight=0.8500]",
+      "rejectedScore": 0.6824,
+      "trustScoreComposition": {
+        "factors": [
+          {
+            "factor": "verification",
+            "weight": 25,
+            "score": 0.9,
+            "confidence": 1
+          },
+          {
+            "factor": "uptime",
+            "weight": 15,
+            "score": 0.1,
+            "confidence": 1
+          },
+          {
+            "factor": "successRate",
+            "weight": 15,
+            "score": 0.8,
+            "confidence": 1
+          },
+          {
+            "factor": "securityAlerts",
+            "weight": 15,
+            "score": 1,
+            "confidence": 1
+          },
+          {
+            "factor": "compliance",
+            "weight": 10,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "executionIsolation",
+            "weight": 10,
+            "score": 0.6,
+            "confidence": 1
+          },
+          {
+            "factor": "age",
+            "weight": 5,
+            "score": 0.75,
+            "confidence": 1
+          },
+          {
+            "factor": "driftDetection",
+            "weight": 3,
+            "score": null,
+            "confidence": 0
+          },
+          {
+            "factor": "userFeedback",
+            "weight": 2,
+            "score": null,
+            "confidence": 0
+          }
+        ]
+      }
+    }
+  ]
+}
