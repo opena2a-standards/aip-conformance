@@ -44,8 +44,14 @@ RFC 8259 JSON and fails to load, with the line the Go verifier prints:
 
     parse error: invalid character 'N' looking for beginning of value
 
-A file whose top-level value is not a JSON object fails to load. A
-challengeResponse fixture whose verifierState is missing or is not an
+A file whose top-level value is not a JSON object fails to load. A fixture
+whose fixtureType is a number, a boolean, an array or an object prints a
+FAIL block before its verifierState is checked, with the line the Go verifier
+prints for it:
+
+           fixture error: fixtureType: a number, not a string
+
+A challengeResponse fixture whose verifierState is missing or is not an
 object, a fixture of another fixtureType whose verifierState is neither an
 object nor null, and a fixture of any fixtureType whose verifierState is an
 object holding an agentBindings, seenNonces or trustedIssuers that is not an
@@ -167,8 +173,9 @@ class FixtureError(ValueError):
     """A fixture member the verifier reads is missing or holds a value that
     the check reading it cannot use. str() is "<member>: <problem>", with the
     member named as _repeated_member names it, for example
-    "verifierState.agentBindings[0].agentDid: missing". _check_verifier_state
-    raises it before any check runs, for a challengeResponse fixture whose
+    "verifierState.agentBindings[0].agentDid: missing". _check_fixture_type
+    raises it for a fixtureType that is neither a string nor null.
+    _check_verifier_state raises it before any check runs, for a challengeResponse fixture whose
     verifierState is missing or is not an object or writes no clockRfc3339,
     for a fixture of another fixtureType whose verifierState is neither an
     object nor null, and for a fixture of any fixtureType whose verifierState
@@ -393,6 +400,17 @@ def _array_member(vs: dict, name: str) -> list:
     return value
 
 
+def _check_fixture_type(f: dict) -> None:
+    """FixtureError naming fixtureType when f holds one that is neither a
+    string nor null, such as 5, true or []. A missing or null fixtureType is
+    read as the empty string. It is checked before verifierState, whose rule
+    depends on the fixtureType, as the Go verifier's parseFixture checks it
+    (checkFixtureType)."""
+    value = f.get("fixtureType")
+    if value is not None and not isinstance(value, str):
+        raise FixtureError("fixtureType", f"{_json_type(value)}, not a string")
+
+
 def _check_verifier_state(f: dict) -> None:
     """FixtureError naming verifierState when f is a challengeResponse
     fixture that has no verifierState member or one that is not an object,
@@ -404,8 +422,8 @@ def _check_verifier_state(f: dict) -> None:
     of their names: agentBindings (_array_member), then clockRfc3339, which
     must be a string when it is written, and written in a challengeResponse
     fixture (_member_string), then seenNonces and trustedIssuers
-    (_array_member). It is checked before any other fixture check, for every
-    fixtureType, as the Go verifier's parseFixture checks it
+    (_array_member). It is checked after _check_fixture_type and before any
+    other fixture check, for every fixtureType, as the Go verifier's parseFixture checks it
     (checkVerifierState)."""
     vs = f.get("verifierState")
     challenge_response = f.get("fixtureType") == "challengeResponse"
@@ -1045,6 +1063,7 @@ def run_fixture(path: Path) -> bool:
 
 def _check_fixture(path: Path, f: dict) -> bool:
     """run_fixture's checks of the loaded fixture f."""
+    _check_fixture_type(f)
     _check_verifier_state(f)
     if f.get("fixtureType") == "trustScoreComposition":
         return run_composition(path, f)

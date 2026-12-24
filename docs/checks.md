@@ -112,6 +112,19 @@ and a `trustedIssuers`, `agentBindings` or `seenNonces` member of
 `verifierState` that is present must be an array or null (null and a
 missing member read as the empty array).
 
+Both reference verifiers also refuse to load a fixture whose `fixtureType`
+is a number, a boolean, an array or an object, before they check its
+`verifierState`; no file here pins this rule. A fixture whose `fixtureType` is
+missing, `null` or a string that names no type they handle is skipped, which
+counts as a pass. For the valid fixture with one edit, both print:
+
+| Edit | Line both verifiers print |
+|---|---|
+| `fixtureType` set to `5` | `fixture error: fixtureType: a number, not a string` |
+| `fixtureType` set to `true` | `fixture error: fixtureType: a boolean, not a string` |
+| `fixtureType` set to `[]` | `fixture error: fixtureType: an array, not a string` |
+| `fixtureType` set to `{}` | `fixture error: fixtureType: an object, not a string` |
+
 Both reference verifiers also refuse to load a `challengeResponse` fixture
 with no `verifierState` object or whose `verifierState` writes no
 `clockRfc3339`, a fixture of another type whose `verifierState` is neither

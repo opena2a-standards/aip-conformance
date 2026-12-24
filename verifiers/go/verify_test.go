@@ -2584,6 +2584,42 @@ func TestSkipLineWritesTheFixtureTypeAsDecoded(t *testing.T) {
 	}
 }
 
+// TestFixtureTypeThatIsNotAStringOrNullIsAFixtureError: a fixtureType that
+// is a number, a boolean, an array or an object fails the fixture when it
+// loads, so before its verifierState is checked, with one line naming
+// fixtureType. The cases are built from the valid fixture.
+// ../python/test_verify.py builds the same cases and expects the same lines.
+func TestFixtureTypeThatIsNotAStringOrNullIsAFixtureError(t *testing.T) {
+	raw, err := fs.ReadFile(aipconformance.Fixtures, embeddedFixtureDir+"/challenge-response-valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(raw)
+	withType := func(text, value string) string {
+		return strings.Replace(text, memberText(t, text, "fixtureType"), `"fixtureType": `+value, 1)
+	}
+	badState := strings.Replace(doc, memberText(t, doc, "verifierState"), `"verifierState": 0`, 1)
+
+	cases := []struct{ name, doc, kind string }{
+		{"5", withType(doc, "5"), "a number"},
+		{"0", withType(doc, "0"), "a number"},
+		{"true", withType(doc, "true"), "a boolean"},
+		{"false", withType(doc, "false"), "a boolean"},
+		{"[]", withType(doc, "[]"), "an array"},
+		{`["challengeResponse"]`, withType(doc, `["challengeResponse"]`), "an array"},
+		{"{}", withType(doc, "{}"), "an object"},
+		{"5 and verifierState 0", withType(badState, "5"), "a number"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path, code, out := runText(t, tc.doc)
+			if want := failBlock(path, "fixture error: fixtureType: "+tc.kind+", not a string"); code != 1 || out != want {
+				t.Errorf("exit %d, stdout:\n%s\nwant exit 1, stdout:\n%s", code, out, want)
+			}
+		})
+	}
+}
+
 // TestFixtureValueHoldingALineFeedStaysOnOneLine: a bound publicKeyHex, a
 // repeated member name, a reasonContains and a fixtureType that each hold a
 // line feed are written escaped, so the output holds no line the value

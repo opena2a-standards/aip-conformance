@@ -23,7 +23,8 @@ bytes, as in the Go verifier, and a fixture file is read as UTF-8 under the
 C locale. A fixture file that is not UTF-8, or that holds an unpaired
 surrogate escape in a string value, fails to load. A fixture whose fixtureType is missing, null, "" or "otherType"
 prints the SKIP line the Go verifier prints, with an empty fixtureType for
-the first three. Before check 1, a §5.1 body in which an object writes one
+the first three, and one whose fixtureType is any other value that is not a
+string is a fixture error. Before check 1, a §5.1 body in which an object writes one
 member name twice, or which has a member its section does not give it, is
 REJECT [PARSE_ERROR] with the line the Go verifier prints. A
 trustScoreComposition fixture whose expected.composition contradicts its
@@ -2633,6 +2634,32 @@ class SkipLineTest(unittest.TestCase):
                 )
                 self.assertEqual(err, "")
                 self.assertEqual(code, 0)
+
+
+class FixtureTypeNotAStringTest(unittest.TestCase):
+    """A fixtureType that is a number, a boolean, an array or an object fails
+    the fixture when it loads, so before its verifierState is checked, with
+    one line naming fixtureType. The cases are built from the valid fixture.
+    ../go/verify_test.go builds the same cases and expects the same lines."""
+
+    def test_is_a_fixture_error(self) -> None:
+        text = VALID.read_text(encoding="utf-8")
+        cases = [
+            ("5", {"fixtureType": 5}, "a number"),
+            ("0", {"fixtureType": 0}, "a number"),
+            ("true", {"fixtureType": True}, "a boolean"),
+            ("false", {"fixtureType": False}, "a boolean"),
+            ("[]", {"fixtureType": []}, "an array"),
+            ('["challengeResponse"]', {"fixtureType": ["challengeResponse"]}, "an array"),
+            ("{}", {"fixtureType": {}}, "an object"),
+            ("5 and verifierState 0", {"fixtureType": 5, "verifierState": 0}, "a number"),
+        ]
+        for name, members, kind in cases:
+            with self.subTest(name):
+                path, code, out, err = run_text(edited(text, lambda d: d.update(members)))
+                self.assertEqual(out, fail_block(path, f"fixture error: fixtureType: {kind}, not a string"))
+                self.assertEqual(err, "")
+                self.assertEqual(code, 1)
 
 
 class LineFeedInFixtureValueTest(unittest.TestCase):
