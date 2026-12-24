@@ -28,30 +28,42 @@ import (
 )
 
 // publishedModule is the module path a user types. The README's first command
-// is `go run <publishedModule>/verifiers/go@<publishedVersion>`, and the go
+// is `go run <publishedModule>/verifiers/go@<publishedCommit>`, and the go
 // command resolves that package only when go.mod declares this exact path:
 // the GitHub repository is opena2a-standards/aip-conformance, so any other
 // path makes the published entry point fail with "module declares its path
 // as ...".
 const publishedModule = "github.com/opena2a-standards/aip-conformance"
 
-// publishedVersion is the module version the README's first command names:
-// the tag of the suite version the README's status line declares
-// (`**Status: vX.Y` is tag vX.Y.Z). The command names a version rather than
-// @latest because the public module proxy answers @latest and @main on the
+// publishedCommit is the commit of main the README's first command names, by
+// its full id. The module has no version tag, so a tag such as v0.3.0 is
+// answered with "unknown revision". The command does not name @latest
+// either: the public module proxy answers @latest and @main on the
 // verifiers/go path with the module that lived there before the entry point
 // was published, whose go.mod declares another path, and the go command
 // stops on that module before it tries the root module (measured 2026-10-18
-// through proxy.golang.org; the command with a version named ran every
-// fixture and exited 0).
-const publishedVersion = "v0.3.0"
+// through proxy.golang.org). The command with this commit named ran every
+// fixture through proxy.golang.org and exited 0 (measured 2026-12-24).
+//
+// The tests in published_test.go run the command at this commit, so it must
+// be in the history of the checkout under test.
+const publishedCommit = "bf6c9d636e25883140a5ff3046f490b652cd0f3a"
 
-// statusVersion matches the suite version the README's status line declares,
-// as scripts/conformance_profile.py reads it.
-var statusVersion = regexp.MustCompile(`\*\*Status: (v\d+(?:\.\d+)+)`)
+// publishedVersion is the module version the go command derives from
+// publishedCommit in a repository without tags: v0.0.0, the commit's UTC
+// time and the first twelve digits of its id. A run of the README's first
+// command prints it on its first line, and the README's sample output shows
+// that line. The three move together: the README's command, publishedCommit
+// and this version.
+const publishedVersion = "v0.0.0-20261224215535-bf6c9d636e25"
 
-// semverTag matches a release tag of the form vX.Y.Z.
-var semverTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+// fullCommitID matches a full commit id, the only form of revision the
+// README's first command may name.
+var fullCommitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// commitVersion matches a version the go command derives from a commit in a
+// repository without tags, and captures the commit time and the id digits.
+var commitVersion = regexp.MustCompile(`^v0\.0\.0-(\d{14})-([0-9a-f]{12})$`)
 
 // checkoutFixtures is the repository's fixtures/ directory, the set both
 // verifiers and CI walk; the test binary runs with verifiers/go as its
@@ -79,7 +91,7 @@ func TestModulePathIsThePublishedImportPath(t *testing.T) {
 	}
 	if bi.Main.Path != publishedModule {
 		t.Fatalf("main module path is %q, want %q so that `go run %s/verifiers/go@%s` resolves",
-			bi.Main.Path, publishedModule, publishedModule, publishedVersion)
+			bi.Main.Path, publishedModule, publishedModule, publishedCommit)
 	}
 }
 
@@ -97,29 +109,124 @@ func firstBashCommand(text string) string {
 	return strings.TrimSpace(rest)
 }
 
+// readmeCommandProblem returns what is wrong with the first command of the
+// README text readme, or "" when it is the published entry point at
+// publishedCommit. A command that names a tag, a branch, @latest or an
+// abbreviated commit id is a problem: the module has no tag, and only a full
+// commit id names one fixed fixture set that the tests can run.
+func readmeCommandProblem(readme string) string {
+	const prefix = "go run " + publishedModule + "/verifiers/go@"
+	got := firstBashCommand(readme)
+	rev, ok := strings.CutPrefix(got, prefix)
+	if !ok {
+		return fmt.Sprintf("the README's first command is %q, want %s<full commit id>", got, prefix)
+	}
+	if !fullCommitID.MatchString(rev) {
+		return fmt.Sprintf("the README's first command names %q, which is not a full commit id (40 lowercase hex digits); the module has no tag to name", rev)
+	}
+	if rev != publishedCommit {
+		return fmt.Sprintf("the README's first command names commit %s, and the tests run commit %s (publishedCommit); move the two together", rev, publishedCommit)
+	}
+	return ""
+}
+
+// readmeSampleProblem returns what is wrong with the sample output in the
+// README text readme, or "" when its first line names publishedVersion, the
+// version a run of the README's first command reports.
+func readmeSampleProblem(readme string) string {
+	const marker = " embedded in " + publishedModule + " "
+	for _, line := range strings.Split(readme, "\n") {
+		if !strings.HasPrefix(line, "fixtures: ") {
+			continue
+		}
+		_, version, ok := strings.Cut(line, marker)
+		if !ok {
+			continue
+		}
+		if version != publishedVersion {
+			return fmt.Sprintf("the README's sample output names version %q, and the command at commit %s reports %s (publishedVersion); move them together",
+				version, publishedCommit, publishedVersion)
+		}
+		return ""
+	}
+	return fmt.Sprintf("the README shows no sample output line \"fixtures: N%s%s\"", marker, publishedVersion)
+}
+
 // TestReadmeFirstCommandIsThePublishedEntryPoint pins the README's first
-// command to the published module path and version, and the version to a
-// release tag within the suite version the README's status line declares,
-// so the three move together.
+// command to the published module path at publishedCommit, a full commit id,
+// and the README's sample output to publishedVersion, the version of that
+// commit.
 func TestReadmeFirstCommandIsThePublishedEntryPoint(t *testing.T) {
+	if !fullCommitID.MatchString(publishedCommit) {
+		t.Fatalf("publishedCommit %q is not a full commit id", publishedCommit)
+	}
+	if m := commitVersion.FindStringSubmatch(publishedVersion); m == nil || m[2] != publishedCommit[:12] {
+		t.Fatalf("publishedVersion %q is not v0.0.0-<commit time>-%s, the form of version the go command derives from publishedCommit",
+			publishedVersion, publishedCommit[:12])
+	}
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "go run " + publishedModule + "/verifiers/go@" + publishedVersion
-	if got := firstBashCommand(string(readme)); got != want {
-		t.Fatalf("README's first command is %q, want %q", got, want)
+	if problem := readmeCommandProblem(string(readme)); problem != "" {
+		t.Error(problem)
 	}
-	if !semverTag.MatchString(publishedVersion) {
-		t.Fatalf("publishedVersion %q is not a release tag vX.Y.Z", publishedVersion)
+	if problem := readmeSampleProblem(string(readme)); problem != "" {
+		t.Error(problem)
 	}
-	m := statusVersion.FindSubmatch(readme)
-	if m == nil {
-		t.Fatal("README has no `**Status: vX.Y` line to take the suite version from")
+}
+
+// TestReadmeSampleOutputMustNameThePublishedVersion feeds readmeSampleProblem
+// made-up README texts: only a sample whose first line names publishedVersion
+// passes.
+func TestReadmeSampleOutputMustNameThePublishedVersion(t *testing.T) {
+	const line = "fixtures: 3 embedded in " + publishedModule + " "
+	readme := func(first string) string {
+		return "# suite\n\n```text\n" + first + "\nsummary: 3 pass, 0 fail (3 fixtures)\n```\n"
 	}
-	if status := string(m[1]); !strings.HasPrefix(publishedVersion, status+".") {
-		t.Fatalf("the README's first command names %s; its status line declares %s, so the tag must be %s.<patch>",
-			publishedVersion, status, status)
+	if problem := readmeSampleProblem(readme(line + publishedVersion)); problem != "" {
+		t.Errorf("a sample that names publishedVersion is reported: %s", problem)
+	}
+	for name, first := range map[string]string{
+		"tag the module does not have": line + "v0.3.0",
+		"version of another commit":    line + "v0.0.0-20260101000000-0123456789ab",
+		"full commit id":               line + publishedCommit,
+		"version with a suffix":        line + publishedVersion + "+dirty",
+		"another module":               "fixtures: 3 embedded in " + publishedModule + "/verifiers/go " + publishedVersion,
+		"no version":                   "fixtures: 3 embedded in " + publishedModule,
+		"no sample line":               "PASS  fixtures/made-up.json",
+	} {
+		if readmeSampleProblem(readme(first)) == "" {
+			t.Errorf("%s: %q is accepted as the README's sample output", name, first)
+		}
+	}
+}
+
+// TestReadmeCommandMustNameTheFullCommit feeds readmeCommandProblem made-up
+// README texts: only the entry point at the full publishedCommit passes.
+func TestReadmeCommandMustNameTheFullCommit(t *testing.T) {
+	const entry = "go run " + publishedModule + "/verifiers/go@"
+	readme := func(command string) string {
+		return "# suite\n\nRun it:\n\n```bash\n" + command + "\n```\n\n```bash\ngo run . ../../fixtures\n```\n"
+	}
+	if problem := readmeCommandProblem(readme(entry + publishedCommit)); problem != "" {
+		t.Errorf("the entry point at publishedCommit is reported: %s", problem)
+	}
+	for name, command := range map[string]string{
+		"tag the module does not have": entry + "v0.3.0",
+		"latest":                       entry + "latest",
+		"branch":                       entry + "main",
+		"abbreviated commit id":        entry + publishedCommit[:12],
+		"upper-case commit id":         entry + strings.ToUpper(publishedCommit),
+		"another full commit id":       entry + strings.Repeat("0123456789", 4),
+		"commit id with an argument":   entry + publishedCommit + " ./fixtures",
+		"another package":              "go run " + publishedModule + "@" + publishedCommit,
+		"checkout form":                "go run ./verifiers/go ./fixtures",
+		"no command":                   "",
+	} {
+		if readmeCommandProblem(readme(command)) == "" {
+			t.Errorf("%s: %q is accepted as the README's first command", name, command)
+		}
 	}
 }
 

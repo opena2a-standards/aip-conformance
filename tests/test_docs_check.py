@@ -10,12 +10,13 @@ configuration. The tracked files are never read or modified, so the tests
 hold in a shallow checkout.
 
 RealTreeTest runs the script's main check on this repository, so a stale
-fixture count or layout entry in the docs fails the unit tests, and with
-them every run of `python3 -m unittest discover -s tests`. It also reads the
-layout block's lines for scripts/docs_check.py and tests/, which must name
-the go run ref check and the file its tests are in. It reads the
-tracked files and modifies none; `git ls-files` lists them in a shallow
-checkout too.
+fixture count, layout entry or go run ref in the docs fails the unit tests,
+and with them every run of `python3 -m unittest discover -s tests`. The
+README's first command names a commit of main, so the test fails in a clone
+that does not hold that commit, such as a depth-1 checkout; the failure says
+to fetch the history. It also reads the layout block's lines for
+scripts/docs_check.py and tests/, which must name the go run ref check and
+the file its tests are in. It reads the tracked files and modifies none.
 
 Usage:
     python3 -m unittest discover -s tests -v
@@ -197,16 +198,32 @@ class RealTreeTest(unittest.TestCase):
             code = docs_check.main()
         return code, out.getvalue()
 
-    def test_fixture_counts_and_layout_of_this_repository_are_current(self) -> None:
-        # The go run ref check is left out here. It reads tags from the
-        # clone, and a depth-1 checkout without tags (what CI has) holds
-        # none, so on this tree it would report the README's tagged command
-        # whether or not the tag exists. GoRunRefCheckTest covers the check
-        # itself; everything else main() does runs unchanged.
-        with mock.patch.object(docs_check, "check_go_run_refs", return_value=[]) as refs:
-            code, output = self.run_main()
-        refs.assert_called_once_with()
+    def test_docs_of_this_repository_are_current(self) -> None:
+        # Nothing is left out: the fixture counts, the layout block and the
+        # ref of every go run command are checked against this clone. The
+        # README's first command names a commit of main by its full id, so
+        # this fails, with the script's own report, in a clone without that
+        # commit.
+        code, output = self.run_main()
         self.assertEqual(code, 0, output)
+        self.assertIn("go run refs are current", output)
+
+    def test_readme_first_command_names_a_commit_this_clone_has(self) -> None:
+        # The command must name a full commit id: the module has no tag, so
+        # a tag is an unknown revision, and latest does not reach the root
+        # module on this path.
+        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        match = docs_check.GO_RUN.search(text)
+        self.assertIsNotNone(match, "README.md holds no go run command on this module")
+        self.assertEqual(match["target"], docs_check.NO_LATEST_TARGET)
+        ref = match["ref"]
+        self.assertRegex(ref, r"\A[0-9a-f]{40}\Z")
+        found = docs_check.git(REPO_ROOT, "cat-file", "-e", f"{ref}^{{commit}}")
+        self.assertEqual(
+            found.returncode,
+            0,
+            f"commit {ref} is not in this clone; in a shallow clone, run `git fetch --unshallow`",
+        )
 
     def test_main_reports_a_stale_count_with_exit_1(self) -> None:
         # Guards the test above against a main() that passes whatever the

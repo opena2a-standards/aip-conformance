@@ -55,12 +55,25 @@ revision.
 - Existing fixtures are immutable once published. If a fixture needs to
   change semantically, it ships under a new name. This is what makes
   `MANIFEST.sha256` a useful regression check.
-- The Go module is tagged at each suite version the README's status line
-  declares (`**Status: vX.Y` is tag `vX.Y.Z`), and the README's first
-  command names that tag; a module version is an immutable fixture set.
-  Name a version rather than `@latest`: the public module proxy answers
-  `@latest` and `@main` on the `verifiers/go` path with the module that
-  lived there before the entry point was published, whose go.mod declares
-  another path, and the go command stops on that module before it tries
-  the root module (measured 2026-10-18 through proxy.golang.org; the same
-  command with a version named ran every fixture and exited 0).
+- The Go module has no version tag. The README's first command names a
+  commit of `main` by its full 40-digit id, and the go command gives that
+  commit a version of the form `v0.0.0-<commit time>-<first 12 digits>`;
+  the fixture set a run verifies is the one that commit holds, so the id
+  moves to a later commit of `main` when the fixtures change, and the
+  version in the README's sample output moves with it. A tag such as
+  `v0.3.0`, the suite version the README's status line declares, is answered
+  with `unknown revision`. Do not name `@latest` either: the public module
+  proxy answers `@latest` and `@main` on the `verifiers/go` path with the
+  module that lived there before the entry point was published, whose
+  go.mod declares another path, and the go command stops on that module
+  before it tries the root module (measured 2026-10-18 through
+  proxy.golang.org; the command with the commit named ran every fixture
+  through the same proxy and exited 0, measured 2026-12-24).
+- The Go unit tests (`verifiers/go/published_test.go`) run the README's
+  first command at the commit it names, with the go command, against a copy
+  of the checkout's history that holds no tag. They contact no network, so
+  they do not show what the public module proxy answers. They fail in a
+  clone that does not hold the commit in the history of `HEAD`, such as a
+  depth-1 clone; `git fetch --unshallow` fetches it. The workflow's
+  `conformance` job checks out the whole history and runs these tests.
+  `scripts/docs_check.py` fails in such a clone too.

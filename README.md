@@ -11,31 +11,35 @@ is covered transitively via
 
 ## Running the verifiers
 
-The Go verifier is published as part of this repository's Go module, with
-the fixture set built in. With Go 1.22 or later installed, one command
-verifies the shipped fixtures and needs no clone:
+The Go verifier is a package of this repository's Go module, with the
+fixture set built in. With Go 1.22 or later installed, one command verifies
+the fixtures and needs no clone:
 
 ```bash
-go run github.com/opena2a-standards/aip-conformance/verifiers/go@v0.3.0
+go run github.com/opena2a-standards/aip-conformance/verifiers/go@bf6c9d636e25883140a5ff3046f490b652cd0f3a
 ```
 
-The version is the suite version the status line declares, as a tag. The
-first output line repeats it with the module path, then one block per
-fixture follows and a summary:
+The module has no version tag, so the command names a commit of `main` by
+its full id and verifies the fixtures as that commit holds them. The first
+output line gives the fixture count, the module path and the version the go
+command derives from the commit; one block per fixture follows, then a
+summary:
 
 ```text
-fixtures: 24 embedded in github.com/opena2a-standards/aip-conformance v0.3.0
-PASS  fixtures/challenge-response-echoed-agent-differs.json
-       expected: REJECT [SIGNATURE_INVALID]
-       observed: REJECT[SIGNATURE_INVALID: response.agentDid "did:opena2a:agent:agent_conformance_test_002" does not match challenge.agentDid "did:opena2a:agent:agent_conformance_test_001"]
+fixtures: 24 embedded in github.com/opena2a-standards/aip-conformance v0.0.0-20261224215535-bf6c9d636e25
+PASS  fixtures/challenge-response-case-variant-member.json
+       expected: REJECT [PARSE_ERROR]
+       observed: REJECT[PARSE_ERROR: response contains undefined member "public\u212aey" (member names are compared exactly, after JSON escapes are resolved)]
 ...
 summary: 24 pass, 0 fail (24 fixtures)
 ```
 
-Name the version: `@latest` does not reach the root module through the
+Name the commit: a tag such as `@v0.3.0` is answered with
+`unknown revision`, and `@latest` does not reach the root module through the
 public module proxy ([why](docs/versioning.md#versioning-and-stability)).
-Pass directories or files to verify fixtures on disk instead, for example
-`./fixtures` in a checkout. Each verifier also runs from a checkout:
+Pass directories or files to verify fixtures on disk instead: in a checkout,
+`go run ./verifiers/go ./fixtures` from the repository root verifies the
+files as checked out. Each verifier also runs from its own directory:
 
 ### Go
 
@@ -147,7 +151,7 @@ The first four in full: [docs/how-it-works.md](docs/how-it-works.md); DID resolu
 ## Continuous verification
 
 [`.github/workflows/conformance.yml`](./.github/workflows/conformance.yml)
-enforces every claim in this README on each push and pull request:
+runs these gates on each push and pull request:
 
 1. Both reference verifiers run against `fixtures/` and must report 0 fail.
 2. The generator must reproduce the committed fixture bytes and `MANIFEST.sha256` exactly.

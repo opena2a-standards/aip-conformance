@@ -7,10 +7,11 @@
 // With no arguments it walks the fixture set embedded in the module root
 // (fixtures/*.json at this module version), so the published entry point
 //
-//	go run github.com/opena2a-standards/aip-conformance/verifiers/go@<version>
+//	go run github.com/opena2a-standards/aip-conformance/verifiers/go@<commit>
 //
-// verifies the shipped fixtures without a checkout. The README's first
-// command names the current suite version.
+// verifies the shipped fixtures without a checkout. The module has no
+// version tag; the README's first command names a commit of main by its
+// full id.
 //
 // Exit code is 0 if every fixture's observed result matches the expected
 // result AND the rejection category matches (when declared).
