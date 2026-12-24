@@ -37,7 +37,8 @@ unless `--spec-src DIR` names a checkout of the AIP spec repository. With
 it, both modes also read each line of DIR/AIP-SPEC.md that opens with
 `**Version:**`, and exit 1 when one declares a version other than
 `spec.version` or names no version, when no line opens with `**Version:**`,
-or when DIR holds no AIP-SPEC.md.
+when that file is not UTF-8 text or cannot be read, or when DIR holds no
+AIP-SPEC.md.
 
 Usage:
     python3 scripts/conformance_profile.py            # (re)write conformance.json
@@ -530,10 +531,11 @@ def spec_source_drift(spec_src: Path) -> list[str]:
     stale one, and the version it names is read as a citation's is
     (VERSION) and compared whole with SUITE["spec"]["version"].
 
-    Returns one message when the checkout holds no AIP-SPEC.md, when no line
-    opens with `**Version:**`, and per such line that names no version or
-    another version. A pinned version that is not of the form VERSION is
-    reported alone by spec_version_drift, so nothing is compared here.
+    Returns one message when the checkout holds no AIP-SPEC.md, when that file
+    cannot be read or is not UTF-8 text, when no line opens with
+    `**Version:**`, and per such line that names no version or another
+    version. A pinned version that is not of the form VERSION is reported
+    alone by spec_version_drift, so nothing is compared here.
     """
     pinned = SUITE["spec"]["version"]
     if not re.fullmatch(VERSION, pinned):
@@ -546,9 +548,18 @@ def spec_source_drift(spec_src: Path) -> list[str]:
             f"repository, whose {SPEC_FILE} declares its version on a "
             f"'{SPEC_VERSION_PREFIX}' line"
         ]
+    try:
+        text = spec.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        return [
+            f"{spec}: not UTF-8 text (byte 0x{exc.object[exc.start]:02x} at offset "
+            f"{exc.start}); {pins}"
+        ]
+    except OSError as exc:
+        return [f"{spec}: cannot be read ({exc.strerror}); {pins}"]
     lines = [
         (lineno, line)
-        for lineno, line in enumerate(spec.read_text(encoding="utf-8").splitlines(), 1)
+        for lineno, line in enumerate(text.splitlines(), 1)
         if line.startswith(SPEC_VERSION_PREFIX)
     ]
     if not lines:

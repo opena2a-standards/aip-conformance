@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 import re
@@ -734,10 +735,12 @@ class SpecSourceTest(unittest.TestCase):
         lines = "".join(f"{line}\n" for line in version_lines)
         return f"{self.HEADER}{lines}**Authors:** OpenA2A\n"
 
-    def run_main(self, text: str | None, *args: str) -> tuple[int, list[str], Path, bool]:
+    def run_main(
+        self, text: str | bytes | None, *args: str, mode: int = 0o644
+    ) -> tuple[int, list[str], Path, bool]:
         """Run main() with `args`, then `--spec-src` naming a temporary
-        directory whose AIP-SPEC.md holds `text`, or that holds no AIP-SPEC.md
-        when `text` is None. Without `--check`, the profile is written to a
+        directory whose AIP-SPEC.md holds `text` and has the permissions
+        `mode`, or that holds no AIP-SPEC.md when `text` is None. Without `--check`, the profile is written to a
         temporary path. Return the exit code, the printed lines, the
         AIP-SPEC.md path and whether the profile was written there."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -745,7 +748,8 @@ class SpecSourceTest(unittest.TestCase):
             spec_src.mkdir()
             spec = spec_src / "AIP-SPEC.md"
             if text is not None:
-                spec.write_text(text, encoding="utf-8")
+                spec.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+                spec.chmod(mode)
             profile = Path(tmp) / "conformance.json"
             out = io.StringIO()
             with contextlib.ExitStack() as stack:
@@ -852,6 +856,28 @@ class SpecSourceTest(unittest.TestCase):
                 f"{spec}: no such file; --spec-src names a checkout of the AIP spec "
                 "repository, whose AIP-SPEC.md declares its version on a '**Version:**' line"
             ],
+        )
+
+    def test_spec_that_is_not_utf_8_is_reported(self) -> None:
+        text = self.spec_text(f"**Version:** {self.pinned} \u00e9").encode("latin-1")
+        code, lines, spec, _ = self.run_main(text, "--check")
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(
+            lines[1:],
+            [f"{spec}: not UTF-8 text (byte 0xe9 at offset {text.index(0xE9)}); {self.pins}"],
+        )
+
+    @unittest.skipIf(
+        not hasattr(os, "geteuid") or os.geteuid() == 0,
+        "removing a file's permissions does not stop this user from reading it",
+    )
+    def test_spec_that_cannot_be_read_is_reported(self) -> None:
+        code, lines, spec, _ = self.run_main(
+            self.spec_text(f"**Version:** {self.pinned}"), "--check", mode=0
+        )
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(
+            lines[1:], [f"{spec}: cannot be read ({os.strerror(errno.EACCES)}); {self.pins}"]
         )
 
     def test_write_mode_compares_too(self) -> None:
