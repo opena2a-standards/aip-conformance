@@ -11,7 +11,9 @@ hold in a shallow checkout.
 
 RealTreeTest runs the script's main check on this repository, so a stale
 fixture count or layout entry in the docs fails the unit tests, and with
-them every run of `python3 -m unittest discover -s tests`. It reads the
+them every run of `python3 -m unittest discover -s tests`. It also reads the
+layout block's lines for scripts/docs_check.py and tests/, which must name
+the go run ref check and the file its tests are in. It reads the
 tracked files and modifies none; `git ls-files` lists them in a shallow
 checkout too.
 
@@ -221,6 +223,24 @@ class RealTreeTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn(f"does not match the {fixtures + 1} fixtures in fixtures/", output)
         self.assertIn("README.md:", output)
+
+    def test_layout_block_names_the_go_run_ref_check_and_its_tests(self) -> None:
+        # check_layout() reads only the path that opens each line, so the
+        # description after it can fall behind the script. These two lines
+        # must say that docs_check.py checks go run refs and where the tests
+        # of that check are.
+        text = docs_check.LAYOUT_DOC.read_text(encoding="utf-8")
+        block = docs_check.LAYOUT_BLOCK.search(text)
+        self.assertIsNotNone(block)
+        described = {}
+        for line in block[1].splitlines():
+            entry, _, description = line.partition(" ")
+            described[entry] = description.strip()
+        self.assertIn("`go run`", described["scripts/docs_check.py"])
+        self.assertIn("ref", described["scripts/docs_check.py"])
+        self.assertIn("test_docs_check.py", described["tests/"])
+        self.assertIn("`go run` ref check", described["tests/"])
+        self.assertTrue((REPO_ROOT / "tests" / "test_docs_check.py").is_file())
 
 
 if __name__ == "__main__":
