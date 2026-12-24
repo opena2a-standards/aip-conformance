@@ -20,6 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history: a Go unit test runs the README's first command
+          # at the commit of main it names, and fails in a clone without it.
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
