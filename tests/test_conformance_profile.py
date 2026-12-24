@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 import re
@@ -723,6 +724,11 @@ class SpecSourceTest(unittest.TestCase):
         "## An Open Standard for AI Agent Identity, Capabilities, and Trust\n"
         "\n"
     )
+    # What follows the fault in a message about an AIP-SPEC.md that holds no text to compare.
+    NAMES = (
+        "--spec-src names a checkout of the AIP spec repository, whose AIP-SPEC.md "
+        "declares its version on a '**Version:**' line"
+    )
 
     def setUp(self) -> None:
         self.pinned = conformance_profile.SUITE["spec"]["version"]
@@ -734,18 +740,26 @@ class SpecSourceTest(unittest.TestCase):
         lines = "".join(f"{line}\n" for line in version_lines)
         return f"{self.HEADER}{lines}**Authors:** OpenA2A\n"
 
-    def run_main(self, text: str | None, *args: str) -> tuple[int, list[str], Path, bool]:
+    def run_main(
+        self, text: str | bytes | None, *args: str, mode: int | None = None
+    ) -> tuple[int, list[str], Path, bool]:
         """Run main() with `args`, then `--spec-src` naming a temporary
-        directory whose AIP-SPEC.md holds `text`, or that holds no AIP-SPEC.md
-        when `text` is None. Without `--check`, the profile is written to a
-        temporary path. Return the exit code, the printed lines, the
-        AIP-SPEC.md path and whether the profile was written there."""
+        directory whose AIP-SPEC.md holds `text` (bytes are written as they
+        are), or that holds no AIP-SPEC.md when `text` is None. With `mode`,
+        AIP-SPEC.md has those permission bits. Without `--check`, the profile
+        is written to a temporary path. Return the exit code, the printed
+        lines, the AIP-SPEC.md path and whether the profile was written
+        there."""
         with tempfile.TemporaryDirectory() as tmp:
             spec_src = Path(tmp) / "spec"
             spec_src.mkdir()
             spec = spec_src / "AIP-SPEC.md"
-            if text is not None:
+            if isinstance(text, bytes):
+                spec.write_bytes(text)
+            elif text is not None:
                 spec.write_text(text, encoding="utf-8")
+            if mode is not None:
+                spec.chmod(mode)
             profile = Path(tmp) / "conformance.json"
             out = io.StringIO()
             with contextlib.ExitStack() as stack:
@@ -848,10 +862,61 @@ class SpecSourceTest(unittest.TestCase):
         self.assertEqual(code, 1, lines)
         self.assertEqual(
             lines[1:],
-            [
-                f"{spec}: no such file; --spec-src names a checkout of the AIP spec "
-                "repository, whose AIP-SPEC.md declares its version on a '**Version:**' line"
-            ],
+            [f"{spec}: no such file; {self.NAMES}"],
+        )
+
+    def test_aip_spec_md_that_is_not_utf8_is_reported(self) -> None:
+        """One line names the file and the first byte that is not UTF-8."""
+        current = self.spec_text(f"**Version:** {self.pinned}").encode("utf-8")
+        for data, reason, offset in (
+            (current + b"caf\xe9\n", "invalid continuation byte", len(current) + 3),
+            (b"\xff\xfe" + current, "invalid start byte", 0),
+            (current.decode("utf-8").encode("utf-16"), "invalid start byte", 0),
+        ):
+            with self.subTest(data=data[:8] + data[-8:]):
+                code, lines, spec, _ = self.run_main(data, "--check")
+                self.assertEqual(code, 1, lines)
+                self.assertEqual(
+                    lines[1:],
+                    [f"{spec}: not UTF-8 text ({reason} at byte offset {offset}); {self.NAMES}"],
+                )
+
+    @unittest.skipIf(
+        not hasattr(os, "geteuid") or os.geteuid() == 0,
+        "this user can read a file whose permission bits allow no one to",
+    )
+    def test_aip_spec_md_that_cannot_be_read_is_reported(self) -> None:
+        code, lines, spec, _ = self.run_main(
+            self.spec_text(f"**Version:** {self.pinned}"), "--check", mode=0o000
+        )
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(
+            lines[1:], [f"{spec}: cannot be read ({os.strerror(errno.EACCES)}); {self.NAMES}"]
+        )
+
+    def test_an_error_reading_aip_spec_md_is_reported(self) -> None:
+        """Any OSError the read raises is reported, whatever the user or platform."""
+        for err, why in (
+            (PermissionError(errno.EACCES, "Permission denied"), "Permission denied"),
+            (OSError(errno.EIO, "Input/output error"), "Input/output error"),
+            (OSError(), "OSError"),
+        ):
+            with self.subTest(err=err), mock.patch.object(Path, "read_text", side_effect=err):
+                with tempfile.TemporaryDirectory() as tmp:
+                    spec = Path(tmp) / "AIP-SPEC.md"
+                    spec.write_bytes(b"")
+                    self.assertEqual(
+                        conformance_profile.spec_source_drift(Path(tmp)),
+                        [f"{spec}: cannot be read ({why}); {self.NAMES}"],
+                    )
+
+    def test_a_file_that_is_not_utf8_is_reported_in_write_mode_too(self) -> None:
+        code, lines, spec, written = self.run_main(b"**Version:** \x80\n")
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(written)
+        self.assertEqual(
+            lines[1:],
+            [f"{spec}: not UTF-8 text (invalid start byte at byte offset 13); {self.NAMES}"],
         )
 
     def test_write_mode_compares_too(self) -> None:
