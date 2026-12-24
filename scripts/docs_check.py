@@ -16,8 +16,10 @@ script checks each against the tree:
    command in README.md and docs/*.md. The ref must be `latest`, a full
    40-hex commit id that `git cat-file -e <ref>^{commit}` finds, or a tag
    that `git tag -l <ref>` prints: the module proxy answers a tag this
-   repository does not have with `unknown revision`. Commit ids and tags are
-   read from this clone, so the check reports when the clone is shallow.
+   repository does not have with `unknown revision`. `latest` is refused on
+   the verifiers/go path, where it does not reach the root module
+   (docs/versioning.md says why). Commit ids and tags are read from this
+   clone, so the check reports when the clone is shallow.
 
 Usage:
     python3 scripts/docs_check.py    # exit 0 when current; else list each stale statement, exit 1
@@ -40,6 +42,8 @@ GO_RUN = re.compile(
     r"\bgo\s+run\s+(?:(?:-\S+|\\)\s+)*"
     r"(?P<target>github\.com/opena2a-standards/aip-conformance(?:/[^\s@`]*)?)@(?P<ref>[^\s`]+)"
 )
+# The proxy answers @latest here with a module whose go.mod declares another path.
+NO_LATEST_TARGET = "github.com/opena2a-standards/aip-conformance/verifiers/go"
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 TAG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/-]*")
 REF_TRAILER = ".,;:!?)]}>'\"*"  # sentence punctuation after a ref outside a code span
@@ -115,10 +119,10 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
 
 
-def ref_resolves(root: Path, ref: str) -> bool:
-    """True when ref is `latest`, a full commit id this clone has, or a tag this clone has."""
+def ref_resolves(root: Path, target: str, ref: str) -> bool:
+    """True when ref is a full commit id or tag this clone has, or `latest` off verifiers/go."""
     if ref == "latest":
-        return True
+        return target != NO_LATEST_TARGET
     if FULL_COMMIT.fullmatch(ref) and git(root, "cat-file", "-e", f"{ref}^{{commit}}").returncode == 0:
         return True
     return bool(TAG_NAME.fullmatch(ref)) and ref in git(root, "tag", "-l", ref).stdout.splitlines()
@@ -126,23 +130,26 @@ def ref_resolves(root: Path, ref: str) -> bool:
 
 def check_go_run_refs(root: Path = REPO_ROOT) -> list[str]:
     problems = []
+    shallow = git(root, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
     for doc in [root / "README.md", *sorted((root / "docs").glob("*.md"))]:
         rel = doc.relative_to(root)
         text = doc.read_text(encoding="utf-8")
         for m in GO_RUN.finditer(text):
             ref = m["ref"].rstrip(REF_TRAILER)
-            if not ref_resolves(root, ref):
-                lineno = text.count("\n", 0, m.start()) + 1
-                problems.append(
-                    f"{rel}:{lineno}: `go run {m['target']}@{ref}` names {ref}, which is "
-                    "neither `latest` nor a full commit id or tag this clone has"
-                )
-    if problems and git(root, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        problems = [
-            f"{problem}; this clone is shallow, so fetch its history and tags "
-            "(`git fetch --unshallow --tags`) and run the check again"
-            for problem in problems
-        ]
+            if ref_resolves(root, m["target"], ref):
+                continue
+            lineno = text.count("\n", 0, m.start()) + 1
+            problem = f"{rel}:{lineno}: `go run {m['target']}@{ref}` names {ref}, which "
+            if ref == "latest":
+                problem += "does not reach the root module on this path; name a version tag"
+            else:
+                problem += "is neither `latest` nor a full commit id or tag this clone has"
+                if shallow:
+                    problem += (
+                        "; this clone is shallow, so fetch its history and tags "
+                        "(`git fetch --unshallow --tags`) and run the check again"
+                    )
+            problems.append(problem)
     return problems
 
 

@@ -110,8 +110,19 @@ class GoRunRefCheckTest(unittest.TestCase):
         text = f"`{command(TAG)}` runs the suite, as does {command(TAG)}.\n"
         self.assertEqual(self.check(self.root, text), [])
 
-    def test_latest_passes(self) -> None:
-        self.assertEqual(self.check(self.root, command("latest", "/cmd/aip-verify") + "\n"), [])
+    def test_latest_passes_where_it_resolves(self) -> None:
+        for path in ("/scripts/generate-fixtures", "/cmd/aip-verify"):
+            with self.subTest(path=path):
+                self.assertEqual(self.check(self.root, command("latest", path) + "\n"), [])
+
+    def test_latest_on_the_verifier_path_fails(self) -> None:
+        text = f"Run it:\n\n```bash\n{command('latest')}\n```\n\nOr run {command('latest')}.\n"
+        problems = self.check(self.root, text)
+        self.assertEqual([p.split(": ")[0] for p in problems], ["README.md:4", "README.md:7"])
+        for problem in problems:
+            self.assertIn(f"`{command('latest')}`", problem)
+            self.assertIn("does not reach the root module", problem)
+            self.assertNotIn("neither `latest`", problem)
 
     def test_full_hex_that_names_no_commit_fails(self) -> None:
         missing = "0123456789abcdef" * 2 + "01234567"
@@ -161,6 +172,11 @@ class GoRunRefCheckTest(unittest.TestCase):
         self.assertEqual([p.split(": ")[0] for p in problems], ["README.md:1", "README.md:2"])
         for problem in problems:
             self.assertIn("shallow", problem)
+
+        # Fetching history does not make latest resolve, so the hint is left off.
+        problems = self.check(clone, command("latest") + "\n")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertNotIn("shallow", problems[0])
 
 
 class RealTreeTest(unittest.TestCase):
