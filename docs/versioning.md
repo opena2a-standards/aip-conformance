@@ -31,7 +31,8 @@ two vendored schema files are byte-identical at that commit and at main
 (measured 2026-11-06 at spec commit 9824de3). To compare `spec.version`
 with a checkout of the spec repository, run
 `python3 scripts/conformance_profile.py --check --spec-src <checkout>`: it
-also exits 1 when that checkout's `AIP-SPEC.md` declares another version.
+also exits 1 when that checkout's `AIP-SPEC.md` declares another version,
+is not UTF-8 text or cannot be read.
 
 The `agentDid`, `issuerDid`, and `keyId` strings in the vectors and fixtures
 are ecosystem-scoped `did:opena2a` identifiers, carried as opaque strings per
