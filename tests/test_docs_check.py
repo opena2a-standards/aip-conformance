@@ -1,18 +1,27 @@
 #!/usr/bin/env python3
-"""Regression tests for the go run ref check in scripts/docs_check.py.
+"""Tests for scripts/docs_check.py.
 
-Each test builds a throwaway git repository in a temporary directory (one
-commit and one lightweight tag, written with plumbing commands), writes a
-README.md fixture text into it and runs the check against that repository.
-Every git command, the check's own included, reads no user or system git
+GoRunRefCheckTest holds the regression tests for the go run ref check. Each
+builds a throwaway git repository in a temporary directory (one commit and
+one lightweight tag, written with plumbing commands), writes a README.md
+fixture text into it and runs the check against that repository. Every git
+command, the check's own included, reads no user or system git
 configuration. The tracked files are never read or modified, so the tests
 hold in a shallow checkout.
+
+RealTreeTest runs the script's main check on this repository, so a stale
+fixture count or layout entry in the docs fails the unit tests, and with
+them every run of `python3 -m unittest discover -s tests`. It reads the
+tracked files and modifies none; `git ls-files` lists them in a shallow
+checkout too.
 
 Usage:
     python3 -m unittest discover -s tests -v
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -152,6 +161,50 @@ class GoRunRefCheckTest(unittest.TestCase):
         self.assertEqual([p.split(": ")[0] for p in problems], ["README.md:1", "README.md:2"])
         for problem in problems:
             self.assertIn("shallow", problem)
+
+
+class RealTreeTest(unittest.TestCase):
+    """Run docs_check.main() on the repository this file is in."""
+
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in REPOSITORY_ENV:
+            os.environ.pop(name, None)
+
+    def run_main(self) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = docs_check.main()
+        return code, out.getvalue()
+
+    def test_fixture_counts_and_layout_of_this_repository_are_current(self) -> None:
+        # The go run ref check is left out here. It reads tags from the
+        # clone, and a depth-1 checkout without tags (what CI has) holds
+        # none, so on this tree it would report the README's tagged command
+        # whether or not the tag exists. GoRunRefCheckTest covers the check
+        # itself; everything else main() does runs unchanged.
+        with mock.patch.object(docs_check, "check_go_run_refs", return_value=[]) as refs:
+            code, output = self.run_main()
+        refs.assert_called_once_with()
+        self.assertEqual(code, 0, output)
+
+    def test_main_reports_a_stale_count_with_exit_1(self) -> None:
+        # Guards the test above against a main() that passes whatever the
+        # docs say: with one fixture more than the tree has, every count in
+        # the docs is stale.
+        fixtures = len(list((REPO_ROOT / "fixtures").glob("*.json")))
+        self.assertGreater(fixtures, 0)
+        real = docs_check.check_counts
+        with (
+            mock.patch.object(docs_check, "check_go_run_refs", return_value=[]),
+            mock.patch.object(docs_check, "check_counts", lambda count: real(count + 1)),
+        ):
+            code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"does not match the {fixtures + 1} fixtures in fixtures/", output)
+        self.assertIn("README.md:", output)
 
 
 if __name__ == "__main__":
