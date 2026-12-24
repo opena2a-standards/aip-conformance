@@ -46,6 +46,13 @@
 //	parse error: invalid UTF-8 at byte offset 1923
 //	parse error: unpaired surrogate escape \ud800 at byte offset 1923
 //
+// A fixture whose fixtureType is a number, a boolean, an array or an object
+// prints a FAIL block before its verifierState is checked, with the line the
+// Python verifier prints for it; a missing or null fixtureType is read as the
+// empty string, and its fixture is skipped:
+//
+//	fixture error: fixtureType: a number, not a string
+//
 // A challengeResponse fixture whose verifierState is missing or is not an
 // object, a fixture of another fixtureType whose verifierState is neither an
 // object nor null, and a fixture of any fixtureType whose verifierState is an
@@ -310,10 +317,11 @@ func surrogateEscape(b []byte) rune {
 // name (exactMembers). A §5.1 body that is not a JSON object, or that holds a
 // member that is not a JSON string, loads (decodableBodies): it is a
 // verdict, which bodyFormDefect gives before check 1. A file that is not JSON
-// fails with the error json.Unmarshal reports for it. A challengeResponse fixture whose verifierState is missing
-// or is not an object is a *memberError, and so is a fixture of another
-// fixtureType whose verifierState is neither an object nor null, and a
-// verifierState member or entry that checkVerifierState refuses: an
+// fails with the error json.Unmarshal reports for it. A fixtureType that is
+// neither a string nor null is a *memberError (checkFixtureType), and so is
+// a challengeResponse fixture whose verifierState is missing or is not an
+// object, a fixture of another fixtureType whose verifierState is neither an
+// object nor null, and a verifierState member or entry that checkVerifierState refuses: an
 // agentBindings, seenNonces or trustedIssuers that is not an array or null,
 // an entry of one that is not of the type verifierStateArrays gives it, an
 // agentBindings entry whose agentDid, algorithm or publicKeyHex is missing or
@@ -338,6 +346,9 @@ func parseFixture(b []byte) (Fixture, error) {
 		}
 		defect, refused := memberNameDefect(b)
 		b = exactMembers(b, reflect.TypeOf(f))
+		if err := checkFixtureType(b); err != nil {
+			return f, err
+		}
 		if err := checkVerifierState(b); err != nil {
 			return f, err
 		}
@@ -376,6 +387,27 @@ var verifierStateArrays = map[string]string{
 // Python verifier's _AGENT_BINDING_MEMBERS holds the same names in the same
 // order.
 var agentBindingMembers = []string{"agentDid", "algorithm", "publicKeyHex"}
+
+// checkFixtureType returns a *memberError naming fixtureType when raw writes
+// one that is neither a string nor null, such as 5, true or [], which
+// encoding/json would fail to decode with a line of its own. A missing or
+// null fixtureType decodes into the empty string. It returns nil when there
+// is none, or when raw is not an object, which the decode reports. The
+// Python verifier's _check_fixture_type refuses the same values.
+func checkFixtureType(raw []byte) error {
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	value, written := doc["fixtureType"]
+	if !written {
+		return nil
+	}
+	if kind := jsonType(value); kind != "a string" && kind != "null" {
+		return &memberError{"fixtureType", kind + ", not a string"}
+	}
+	return nil
+}
 
 // checkVerifierState returns a *memberError naming the verifierState of a
 // challengeResponse fixture in raw when raw writes none or writes one that is

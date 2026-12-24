@@ -70,7 +70,8 @@ rejection category matches (when declared). Outside the two §5.1 bodies
 (`challengeResponse.challenge` and `challengeResponse.response`), both read
 a fixture's members under their exact names (`VerifierState` is not
 `verifierState`), and a fixture that writes one member name twice in the
-same JSON object fails to load, as does a `challengeResponse` fixture with
+same JSON object fails to load, as does a fixture whose `fixtureType` is
+neither a string nor null, a `challengeResponse` fixture with
 no `verifierState` object or no `clockRfc3339` in it, a fixture of another
 type whose `verifierState` is neither an object nor null, and one whose
 `verifierState` holds a `trustedIssuers`, `agentBindings` or `seenNonces`
