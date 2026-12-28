@@ -185,6 +185,7 @@ COSIGNERS.md                     second-party cosigner registry
 conformance.json                 requirement-to-fixture profile (generated)
 go.mod                           Go module root; `go run .../verifiers/go@<version>` resolves here
 fixtures.go                      embeds fixtures/*.json into the Go verifier's no-argument run
+fixtures_test.go                 checks the embedded fixtures against MANIFEST.sha256
 docs/                            reference pages, this one included
 fixtures/                        conformance fixtures (byte-stable JSON)
 fixtures/load-errors/            fixtures both verifiers refuse to load (byte-stable JSON)
