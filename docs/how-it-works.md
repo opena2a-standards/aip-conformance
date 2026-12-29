@@ -199,5 +199,5 @@ scripts/parity/                  Go/Python verifier parity gate
 scripts/conformance_profile.py   writes conformance.json; --check gates drift
 scripts/schema_validation.py     validates fixture transcripts against schemas/
 scripts/docs_check.py            checks docs fixture counts, this layout and the ref of every `go run` command in the docs
-tests/                           tests for scripts/ (test_docs_check.py holds those of the `go run` ref check) and for the JSON the Python verifier refuses to load (unittest)
+tests/                           tests for scripts/ (test_docs_check.py holds those of the `go run` ref check), for the JSON the Python verifier refuses to load, and a run of the Python verifier over fixtures/ and fixtures/load-errors/ (test_python_verifier.py) (unittest)
 ```
